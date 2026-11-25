@@ -1,9 +1,9 @@
 namespace Aperture.Core.Settings;
 
-/// <summary>Quick view's sound for videos: muted or not, and the volume (0–1).</summary>
-public sealed record PlaybackPrefs(bool Muted = true, double Volume = 0.5)
+/// <summary>Quick view's sound for videos: muted or not, and the volume (0–1); and whether videos repeat (0.9.3 item 10).</summary>
+public sealed record PlaybackPrefs(bool Muted = true, double Volume = 0.5, bool Loop = false)
 {
-    /// <summary>"Never played": muted, at half volume (0.9.1 batch, item 2: the first video plays muted).</summary>
+    /// <summary>"Never played": muted, at half volume (0.9.1 batch, item 2: the first video plays muted); no repeat.</summary>
     public static PlaybackPrefs Default { get; } = new();
 }
 
@@ -48,6 +48,7 @@ public sealed class PlaybackPrefsStore
                 return PlaybackPrefs.Default;
             var muted = PlaybackPrefs.Default.Muted;
             var volume = PlaybackPrefs.Default.Volume;
+            var loop = PlaybackPrefs.Default.Loop;
             foreach (var property in doc.RootElement.EnumerateObject())
             {
                 // One value at a time, any case: what's there and of the right kind is kept, the rest is the default.
@@ -56,6 +57,11 @@ public sealed class PlaybackPrefsStore
                     if (property.Value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)
                         muted = property.Value.GetBoolean();
                 }
+                else if (string.Equals(property.Name, "loop", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (property.Value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)
+                        loop = property.Value.GetBoolean();
+                }
                 else if (string.Equals(property.Name, "volume", StringComparison.OrdinalIgnoreCase)
                          && property.Value.ValueKind == System.Text.Json.JsonValueKind.Number
                          && property.Value.TryGetDouble(out var v) && double.IsFinite(v))
@@ -63,7 +69,7 @@ public sealed class PlaybackPrefsStore
                     volume = Math.Clamp(v, 0, 1);
                 }
             }
-            return new PlaybackPrefs(muted, volume);
+            return new PlaybackPrefs(muted, volume, loop);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
                                    or ArgumentException or NotSupportedException)
@@ -85,7 +91,7 @@ public sealed class PlaybackPrefsStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(new { muted = prefs.Muted, volume = prefs.Volume }));
+            File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(new { muted = prefs.Muted, volume = prefs.Volume, loop = prefs.Loop }));
             File.Move(tmp, FilePath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

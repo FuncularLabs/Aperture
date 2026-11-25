@@ -681,4 +681,144 @@ public class QuickViewVideoTests
             Assert.DoesNotContain(VisibleTexts(v.Window), t => t.Contains("Space or click to play or pause"));
         });
     }
+
+    // --- 0.9.3 items 9 and 10: a play button at the centre of a video that isn't playing; a repeat toggle. ---
+
+    private static FrameworkElement PlayButton(View v) => (FrameworkElement)v.Window.FindName("QuickLookPlayButton");
+
+    // A picture far wider than it's tall: fitted to the area, it's a strip much lower than the centre button.
+    private static BitmapSource WideStill()
+    {
+        var bitmap = BitmapSource.Create(1600, 40, 96, 96, PixelFormats.Bgra32, null, new byte[1600 * 40 * 4], 1600 * 4);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    [Fact]
+    public void TheCentrePlayButton_ShowsUntilPlayed_PausedAndEnded()
+    {
+        WithQuickView(["v0.mp4"], v =>
+        {
+            Settle();
+            var button = PlayButton(v);
+            Assert.True(button.IsVisible); // before the first play (the still shown)
+            Assert.False(button.IsHitTestVisible); // a press on it is the area's: the area plays it
+            Assert.Equal(HorizontalAlignment.Center, button.HorizontalAlignment);
+            Assert.Equal(VerticalAlignment.Center, button.VerticalAlignment);
+            Assert.True(button.ActualWidth >= 64 && button.ActualHeight >= 64, $"{button.ActualWidth}x{button.ActualHeight}");
+
+            v.Player.RaiseOpened();
+            v.Window.QuickLookKey(Key.Space, ModifierKeys.None);
+            Settle();
+            Assert.False(button.IsVisible); // playing: nothing over the video
+
+            v.Window.QuickLookKey(Key.Space, ModifierKeys.None);
+            Settle();
+            Assert.True(button.IsVisible); // paused
+
+            v.Window.QuickLookKey(Key.Space, ModifierKeys.None);
+            v.Player.RaiseEnded();
+            Settle();
+            Assert.True(button.IsVisible); // at its end
+        }, still: Still16By9);
+    }
+
+    [Fact]
+    public void TheCentrePlayButton_NeverForAPhoto_OrAVideoThatCannotPlay()
+    {
+        WithQuickView(["p0.jpg"], v =>
+        {
+            Settle();
+            Assert.False(PlayButton(v).IsVisible);
+        });
+        WithQuickView(["v0.mp4"], v =>
+        {
+            Settle();
+            Assert.False(PlayButton(v).IsVisible);
+        }, still: Still16By9, factory: () => throw new NotSupportedException("no media player"));
+    }
+
+    [Fact]
+    public void AClickOnTheCentreButton_PlaysEvenBesideASmallPicture()
+    {
+        WithQuickView(["v0.mp4"], v =>
+        {
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookImage is not null, Wait));
+            Settle();
+            var below = new Point(v.Middle.X, v.Middle.Y + 25); // on the button, below the strip of picture
+
+            v.Window.QuickLookClick(below, clickCount: 1);
+
+            Assert.True(v.Vm.QuickLookOpen);
+            Assert.Equal("play", v.Player.LastPlayOrPause);
+        }, still: WideStill);
+        WithQuickView(["v0.mp4"], v =>
+        {
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookImage is not null, Wait));
+            Settle();
+
+            v.Window.QuickLookClick(new Point(v.Middle.X, v.Middle.Y + 80), clickCount: 1); // past the button too
+
+            Assert.False(v.Vm.QuickLookOpen); // beside the video: closes, as before
+        }, still: WideStill);
+        WithQuickView(["v0.mp4"], v =>
+        {
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookImage is not null, Wait));
+            Settle();
+            v.Window.QuickLookClick(v.Middle, clickCount: 1); // playing now: the button is gone
+
+            v.Window.QuickLookClick(new Point(v.Middle.X, v.Middle.Y + 25), clickCount: 1);
+
+            Assert.False(v.Vm.QuickLookOpen); // where the button was is beside the video again
+        }, still: WideStill);
+    }
+
+    [Fact]
+    public void ADoubleClickOnTheCentreButton_OpensTheVideo()
+    {
+        WithQuickView(["v0.mp4"], v =>
+        {
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookImage is not null, Wait));
+            Settle();
+            var below = new Point(v.Middle.X, v.Middle.Y + 25);
+
+            v.Window.QuickLookClick(below, clickCount: 1);
+            v.Window.QuickLookClick(below, clickCount: 2); // the button went as it played: the second press is still the video's
+
+            Assert.Single(v.Opened);
+            Assert.Equal("pause", v.Player.LastPlayOrPause);
+            Assert.True(v.Vm.QuickLookOpen);
+        }, still: WideStill);
+    }
+
+    [Fact]
+    public void TheRepeatToggle_SitsBetweenTheTimeAndMute_AndDrivesTheSetting()
+    {
+        WithQuickView(["v0.mp4"], v =>
+        {
+            v.Player.RaiseOpened();
+            Settle();
+            var row = (Panel)VisualTreeHelper.GetParent(v.Time);
+            var children = row.Children.Cast<UIElement>().ToList();
+            var repeat = (Button)v.Window.FindName("QuickLookRepeat");
+            var mute = children.OfType<Button>().Single(b => b.Command == v.Window.Playback.ToggleMuteCommand);
+
+            Assert.Equal(children.IndexOf(v.Time) + 1, children.IndexOf(repeat));
+            Assert.Equal(children.IndexOf(repeat) + 1, children.IndexOf(mute));
+            Assert.Same(v.Window.Playback.ToggleLoopCommand, repeat.Command);
+            Assert.False(repeat.Focusable); // Space stays quick view's
+            Assert.True(repeat.IsVisible);
+            var off = repeat.Background;
+
+            repeat.Command.Execute(null);
+            Settle();
+
+            Assert.True(v.Window.Playback.IsLooping);
+            Assert.NotEqual(off?.ToString(), repeat.Background?.ToString()); // it shows it's on
+            v.Window.QuickLookKey(Key.Space, ModifierKeys.None);
+            v.Player.Calls.Clear();
+            v.Player.RaiseEnded();
+            Assert.Equal(["rewind", "play"], v.Player.Calls); // played to its end: from the start again
+        });
+    }
 }

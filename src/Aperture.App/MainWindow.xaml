@@ -900,7 +900,8 @@
                         </TreeView.ItemContainerStyle>
                         <TreeView.ItemTemplate>
                             <HierarchicalDataTemplate ItemsSource="{Binding Children}">
-                                <StackPanel Orientation="Horizontal" Margin="0,2">
+                                <!-- 0.9.3 item 7: hovering a folder shows where it is (its boxes keep their own tooltips). -->
+                                <StackPanel Orientation="Horizontal" Margin="0,2" ToolTip="{Binding FullPath}">
                                     <CheckBox IsChecked="{Binding Root.IsIncluded, Mode=TwoWay}" VerticalAlignment="Center"
                                               Margin="0,0,6,0" ToolTip="Include this folder"
                                               Focusable="False" IsTabStop="False"
@@ -930,6 +931,22 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
+                                    <!-- 0.9.3 item 6: what tells it apart from another folder of its name, e.g. "(Dropbox)". -->
+                                    <TextBlock Text="{Binding Disambiguator, StringFormat=' ({0})'}" FontSize="12"
+                                               Foreground="{StaticResource CanvasMuted}" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Disambiguator}" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Root.IsEditing}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                     <TextBox Text="{Binding Root.Alias, UpdateSourceTrigger=LostFocus}" MinWidth="80"
                                              Visibility="{Binding Root.IsEditing, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed, TargetNullValue=Collapsed}"
                                              Padding="2,0" BorderBrush="{StaticResource Accent}" BorderThickness="1"
@@ -937,25 +954,33 @@
                                              LostFocus="OnAliasEditLostFocus" />
                                     <TextBlock Text="{Binding Count, StringFormat= ({0:n0})}" Foreground="{StaticResource CanvasMuted}"
                                                FontSize="12" VerticalAlignment="Center" Margin="5,0,0,0" />
+                                    <!-- Every folder's menu has Open containing folder (0.9.3 item 8); the rest is a top-level
+                                         folder's (a subfolder has no Root: those items stay collapsed). -->
                                     <StackPanel.ContextMenu>
-                                        <ContextMenu Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}">
+                                        <ContextMenu>
+                                            <MenuItem Header="Open containing folder"
+                                                      Command="{Binding Data.OpenFolderLocationCommand, Source={StaticResource Vm}}"
+                                                      CommandParameter="{Binding}" />
+                                            <Separator Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}" />
                                             <MenuItem Header="Pause indexing"
-                                                      Visibility="{Binding Root.IsIndexing, Converter={StaticResource BoolToVis}}"
+                                                      Visibility="{Binding Root.IsIndexing, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
                                                       Command="{Binding Data.PauseRootIndexCommand, Source={StaticResource Vm}}"
                                                       CommandParameter="{Binding Root}" />
                                             <MenuItem Header="Stop indexing"
-                                                      Visibility="{Binding Root.IsIndexing, Converter={StaticResource BoolToVis}}"
+                                                      Visibility="{Binding Root.IsIndexing, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
                                                       Command="{Binding Data.CancelRootIndexCommand, Source={StaticResource Vm}}"
                                                       CommandParameter="{Binding Root}" />
                                             <MenuItem Header="Resume indexing"
-                                                      Visibility="{Binding Root.IsPaused, Converter={StaticResource BoolToVis}}"
+                                                      Visibility="{Binding Root.IsPaused, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
                                                       Command="{Binding Data.ResumeRootIndexCommand, Source={StaticResource Vm}}"
                                                       CommandParameter="{Binding Root}" />
                                             <MenuItem Header="Include subfolders" IsCheckable="True"
+                                                      Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}"
                                                       IsChecked="{Binding Root.IsRecursive, Mode=TwoWay}"
                                                       ToolTip="Index this folder's subfolders too. Turning it off removes their items and leaves cloud files alone." />
                                             <!-- 0.9.2 C6: what indexing does with the folder's online-only (cloud) files. -->
-                                            <MenuItem Header="Online-only files">
+                                            <MenuItem Header="Online-only files"
+                                                      Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}">
                                                 <MenuItem Header="Ask each time" IsChecked="{Binding Root.OnlineOnlyAsks, Mode=OneWay}"
                                                           Command="{Binding Root.SetOnlineOnlyCommand}" CommandParameter="Ask" />
                                                 <MenuItem Header="Skip" IsChecked="{Binding Root.OnlineOnlySkips, Mode=OneWay}"
@@ -966,9 +991,11 @@
                                                 <MenuItem Header="Index now" IsChecked="{Binding Root.OnlineOnlyNow, Mode=OneWay}"
                                                           Command="{Binding Root.SetOnlineOnlyCommand}" CommandParameter="Now" />
                                             </MenuItem>
-                                            <Separator />
-                                            <MenuItem Header="Rename" Command="{Binding Root.BeginRenameCommand}" />
+                                            <Separator Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}" />
+                                            <MenuItem Header="Rename" Command="{Binding Root.BeginRenameCommand}"
+                                                      Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}" />
                                             <MenuItem Header="Remove folder"
+                                                      Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}"
                                                       Command="{Binding Data.RemoveRootCommand, Source={StaticResource Vm}}"
                                                       CommandParameter="{Binding Root}" />
                                         </ContextMenu>
@@ -1405,6 +1432,18 @@
                      moved along (or once it has opened, for a video with no still); until then the video's still shows
                      (0.9.1 batch, items 1–2; 0.9.2 V9). -->
                 <Border x:Name="QuickLookVideoHost" Visibility="Collapsed" IsHitTestVisible="False" />
+                <!-- 0.9.3 item 9: over a playable video that isn't playing, a play button at its centre (DataContext: the
+                     playback, set in code). A press on it is the area's (QuickLookClick counts it as on the video). -->
+                <Border x:Name="QuickLookPlayButton" Width="76" Height="76" CornerRadius="38" HorizontalAlignment="Center"
+                        VerticalAlignment="Center" Background="#80000000" BorderBrush="#66FFFFFF" BorderThickness="2"
+                        IsHitTestVisible="False"
+                        Visibility="{Binding ShowsPlayButton, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" BlurRadius="14" ShadowDepth="0" Opacity="0.5" />
+                    </Border.Effect>
+                    <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="30" Foreground="White"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0,0,0" />
+                </Border>
                 </Grid>
             </Border>
 
@@ -1448,6 +1487,23 @@
                             Thumb.DragCompleted="OnSeekDragCompleted" />
                     <TextBlock x:Name="QuickLookTime" Text="{Binding TimeText}" Foreground="#E6FFFFFF" FontSize="12"
                                MinWidth="84" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+                    <!-- 0.9.3 item 10: repeat, app-wide; lit while it's on. -->
+                    <Button x:Name="QuickLookRepeat" Command="{Binding ToggleLoopCommand}" Focusable="False" Width="38"
+                            Height="30" Margin="8,0,0,0" Cursor="Hand" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                            Content="&#xE8EE;" BorderThickness="0" ToolTip="Repeat">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Foreground" Value="#99FFFFFF" />
+                                <Setter Property="Background" Value="#33FFFFFF" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsLooping}" Value="True">
+                                        <Setter Property="Foreground" Value="White" />
+                                        <Setter Property="Background" Value="#CC2F9C93" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <Button Command="{Binding ToggleMuteCommand}" Focusable="False" Width="38" Height="30" Margin="8,0,0,0"
                             Cursor="Hand" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White"
                             Background="#33FFFFFF" BorderThickness="0" ToolTip="Mute or unmute">

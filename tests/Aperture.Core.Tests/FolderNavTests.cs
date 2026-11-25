@@ -1,0 +1,145 @@
+using System.Windows.Threading;
+using Aperture.App.Services;
+using Aperture.App.ViewModels;
+using Aperture.Core.Library;
+using Aperture.Core.Tests.Support;
+
+namespace Aperture.Core.Tests;
+
+/// <summary>
+/// The folder list, 0.9.3 items 6–8, on a real view model over a real library: two top-level folders named "Pictures" are
+/// told apart (item 6); each folder knows its full path for its tooltip (item 7); and "Open containing folder" opens its
+/// parent in File Explorer with it selected (item 8), through the view model's Explorer seam.
+/// </summary>
+public class FolderNavTests
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+
+    private sealed class Fixture : IDisposable
+    {
+        public TempDir Data { get; } = new();
+        public TempDir Disk { get; } = new();
+        public LibraryService Library { get; }
+        public MainViewModel Vm { get; }
+        public List<string> Shown { get; } = [];
+
+        public Fixture()
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            TestImages.Write(Disk.Combine("A", "Pictures", "a.jpg"), 32, 24);
+            TestImages.Write(Disk.Combine("A", "Pictures", "Trips", "t.jpg"), 32, 24);
+            TestImages.Write(Disk.Combine("Dropbox", "Pictures", "d.jpg"), 32, 24);
+            TestImages.Write(Disk.Combine("C", "Camera", "c.jpg"), 32, 24);
+            Library = new LibraryService(Data.Path);
+            foreach (var (path, alias) in new[] { (Disk.Combine("A", "Pictures"), "Pictures"), (Disk.Combine("Dropbox", "Pictures"), "Pictures"), (Disk.Combine("C", "Camera"), "Camera") })
+                Library.IndexRoot(Library.AddRoot(path, alias));
+            Vm = new MainViewModel(Library, new ThumbnailService(Library)) { ShowInExplorer = Shown.Add };
+            Assert.True(Sta.PumpUntil(() => Vm.LoadedItemCount is not null && !Vm.IsLoadingView && Vm.FolderTree.Count == 3, Wait));
+        }
+
+        public FolderNodeVm Top(string path) => Vm.FolderTree.Single(n => n.FullPath == path);
+
+        public void Dispose()
+        {
+            Vm.PrepareForClose();
+            Library.ShutdownAsync().GetAwaiter().GetResult();
+            Disk.Dispose();
+            Data.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TwoPictures_AreToldApart_AndAUniqueNameIsnt()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+
+            Assert.Equal("A", f.Top(f.Disk.Combine("A", "Pictures")).Disambiguator);
+            Assert.Equal("Dropbox", f.Top(f.Disk.Combine("Dropbox", "Pictures")).Disambiguator);
+            Assert.Equal("", f.Top(f.Disk.Combine("C", "Camera")).Disambiguator);
+            Assert.Equal("Pictures", f.Top(f.Disk.Combine("Dropbox", "Pictures")).Name); // the name itself is unchanged
+            Assert.All(f.Vm.FolderTree.SelectMany(n => n.Children), c => Assert.Equal("", c.Disambiguator)); // top-level only
+        });
+    }
+
+    [Fact]
+    public void Renaming_EditsTheAliasAlone_AndTheLabelsFollow()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var dropbox = f.Disk.Combine("Dropbox", "Pictures");
+
+            f.Vm.Roots.Single(r => r.Path == dropbox).Alias = "Shared";
+
+            Assert.Equal("Shared", f.Vm.Roots.Single(r => r.Path == dropbox).Alias); // no "(Dropbox)" in it
+            Assert.All(f.Vm.FolderTree, n => Assert.Equal("", n.Disambiguator)); // no two alike now
+            f.Vm.Roots.Single(r => r.Path == dropbox).Alias = "PICTURES"; // alike again, in another case
+            Assert.Equal("Dropbox", f.Top(dropbox).Disambiguator);
+            Assert.Equal("A", f.Top(f.Disk.Combine("A", "Pictures")).Disambiguator);
+        });
+    }
+
+    [Fact]
+    public void EachFolder_KnowsItsFullPath()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            top.IsExpanded = true;
+
+            Assert.Equal(f.Disk.Combine("A", "Pictures", "Trips"), Assert.Single(top.Children).FullPath);
+        });
+    }
+
+    [Fact]
+    public void OpenContainingFolder_ShowsTheFolderInItsParent_TopLevelOrNot()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            top.IsExpanded = true;
+
+            f.Vm.OpenFolderLocationCommand.Execute(top);
+            f.Vm.OpenFolderLocationCommand.Execute(top.Children.Single());
+
+            Assert.Equal([f.Disk.Combine("A", "Pictures"), f.Disk.Combine("A", "Pictures", "Trips")], f.Shown);
+        });
+    }
+
+    [Fact]
+    public void AFolderGone_OpensNothing()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            top.IsExpanded = true;
+            var trips = top.Children.Single();
+            Directory.Delete(trips.FullPath, recursive: true);
+
+            f.Vm.OpenFolderLocationCommand.Execute(trips);
+            f.Vm.OpenFolderLocationCommand.Execute(null);
+
+            Assert.Empty(f.Shown);
+        });
+    }
+
+    [Fact]
+    public void ATilesOpenContainingFolder_GoesThroughTheSameSeam()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            Assert.True(Sta.PumpUntil(() => f.Vm.ItemsView?.Cast<object>().OfType<TileVm>().Any() == true, Wait));
+            var tile = f.Vm.ItemsView!.Cast<object>().OfType<TileVm>().First(t => t.FileName == "c.jpg");
+
+            f.Vm.OpenContainingFolderCommand.Execute(tile);
+
+            Assert.Equal([tile.FullPath], f.Shown);
+        });
+    }
+}

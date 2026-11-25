@@ -717,7 +717,13 @@ public partial class MainWindow : Window
             return;
         if (Playback.SpaceToggles)
         {
-            if (!VideoPlayback.IsOnVideo(_quickZoom.HasPicture, _quickZoom.Contains(at.X, at.Y)))
+            // A press on the centre play button is on the video, where it reaches past a small picture (0.9.3 item 9); a
+            // double-click is one gesture, so its second press goes where its first did (the button gone as it played).
+            var onVideo = clickCount >= 2 && _pressWasOnVideo is { } first
+                ? first
+                : VideoPlayback.IsOnVideo(_quickZoom.HasPicture, _quickZoom.Contains(at.X, at.Y) || OnPlayButton(at));
+            _pressWasOnVideo = clickCount == 1 ? onVideo : null;
+            if (!onVideo)
                 vm.CloseQuickLookCommand.Execute(null);
             else if (clickCount >= 2)
             {
@@ -734,6 +740,19 @@ public partial class MainWindow : Window
             return;
         }
         QuickLookPress(at);
+    }
+
+    private bool? _pressWasOnVideo; // the last single press's verdict, for a double-click's second press
+
+    // Inside the centre play button's circle, while it shows (it's centred in the image area).
+    private bool OnPlayButton(Point at)
+    {
+        if (!Playback.ShowsPlayButton || QuickLookPlayButton.ActualWidth <= 0)
+            return false;
+        var radius = QuickLookPlayButton.ActualWidth / 2;
+        var dx = at.X - QuickLookImageArea.ActualWidth / 2;
+        var dy = at.Y - QuickLookImageArea.ActualHeight / 2;
+        return dx * dx + dy * dy <= radius * radius;
     }
 
     // --- Quick view: videos (0.9.1 batch, items 1–2). The view model's visit says what's shown; the playback model plays
@@ -773,6 +792,7 @@ public partial class MainWindow : Window
     {
         playback.PropertyChanged += OnPlaybackChanged;
         QuickLookChrome.DataContext = playback;
+        QuickLookPlayButton.DataContext = playback;
         return playback;
     }
 

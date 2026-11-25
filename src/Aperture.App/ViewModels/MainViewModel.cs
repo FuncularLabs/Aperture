@@ -159,6 +159,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CopyShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: false));
         CutShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: true));
         OpenContainingFolderCommand = new RelayCommand<TileVm>(OpenContainingFolder);
+        OpenFolderLocationCommand = new RelayCommand<FolderNodeVm>(OpenFolderLocation);
         CyclePreviewCommand = new RelayCommand(CyclePreview);
         ClosePreviewCommand = new RelayCommand(() => PreviewMode = PreviewMode.Off);
         RemovePreviewTagCommand = new RelayCommand<string>(RemovePreviewTag);
@@ -1136,6 +1137,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public ICommand CutShownFileCommand { get; }
     public ICommand OpenContainingFolderCommand { get; }
+
+    /// <summary>A folder's "Open containing folder" in the folder list (0.9.3 item 8): its parent, with it selected.</summary>
+    public ICommand OpenFolderLocationCommand { get; }
+
+    /// <summary>
+    /// Opens File Explorer on the folder holding <c>path</c> (a file or a folder), with it selected. Settable for tests.
+    /// </summary>
+    internal Action<string> ShowInExplorer { get; set; } = path =>
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
+        catch { }
+    };
     public ICommand CyclePreviewCommand { get; }
     public ICommand ClosePreviewCommand { get; }
     public ICommand RemovePreviewTagCommand { get; }
@@ -1171,8 +1184,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var path = tile?.FullPath ?? SelectedTile?.FullPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
             return;
-        try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
-        catch { }
+        ShowInExplorer(path);
+    }
+
+    private void OpenFolderLocation(FolderNodeVm? node)
+    {
+        if (node is null || string.IsNullOrEmpty(node.FullPath) || !Directory.Exists(node.FullPath))
+            return; // gone: nothing, as for a file
+        ShowInExplorer(node.FullPath);
     }
 
     // --- Sync status pill ----------------------------------------------------
@@ -1282,7 +1301,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (tile is null)
             return [];
         var item = tile.Item;
-        var date = item.TakenUtc ?? item.MTimeUtc.ToLocalTime();
+        var date = item.ShownDate;
 
         var rows = new List<MetaRow>
         {
@@ -2761,12 +2780,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void BuildTree()
     {
         FolderTree.Clear();
-        foreach (var rootVm in Roots)
+        // Two folders of one name told apart (0.9.3 item 6): read from their paths alone, so it never waits on a disk.
+        var labels = FolderLabels.Disambiguate([.. Roots.Select(r => (r.Alias, r.Path))], FolderContext.Current);
+        for (var i = 0; i < Roots.Count; i++)
         {
+            var rootVm = Roots[i];
             var subs = Index.Subfolders(rootVm.Id, "");
             FolderTree.Add(new FolderNodeVm(
                 rootVm.Id, "", rootVm.Alias, isRoot: true, hasChildren: subs.Count > 0,
-                rootVm, TreeCount(rootVm), LoadChildNodes, OnNodeExpandedChanged));
+                rootVm, TreeCount(rootVm), LoadChildNodes, OnNodeExpandedChanged)
+            {
+                FullPath = rootVm.Path,
+                Disambiguator = labels[i],
+            });
         }
         RestoreExpansion();
     }
@@ -2826,12 +2852,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _library.Settings.Update(s => s.ExpandedFolders = [.. _expandedFolders]);
     }
 
-    private List<FolderNodeVm> LoadChildNodes(long rootId, string relDir) =>
-        Index.Subfolders(rootId, relDir)
+    private List<FolderNodeVm> LoadChildNodes(long rootId, string relDir)
+    {
+        var rootPath = Roots.FirstOrDefault(r => r.Id == rootId)?.Path ?? "";
+        return Index.Subfolders(rootId, relDir)
             .Select(s => new FolderNodeVm(
                 rootId, s.RelDir, s.Name, isRoot: false, s.HasChildren, null, s.Count,
-                LoadChildNodes, OnNodeExpandedChanged, s.IsShown, OnFolderShownChanged))
+                LoadChildNodes, OnNodeExpandedChanged, s.IsShown, OnFolderShownChanged)
+            {
+                FullPath = rootPath.Length == 0 ? "" : Path.Combine(rootPath, s.RelDir),
+            })
             .ToList();
+    }
 
     /// <summary>
     /// A subfolder's checkbox: remember it with the library, then — once the checkbox has finished updating — reload

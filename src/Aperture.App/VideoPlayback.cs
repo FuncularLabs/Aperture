@@ -9,10 +9,11 @@ namespace Aperture.App;
 /// Quick view's video playback (0.9.1 batch, items 1–2; 0.9.2 V9–V10), as a model over <see cref="IVideoPlayer"/>: no
 /// WPF types, so it's tested without a window. Shown a video, it makes a player for it and opens it paused, with the
 /// sound the user last left (muted the first time ever): only <see cref="Toggle"/> (the play button, Space, a click)
-/// plays it (from the start once it has ended), and pauses it again. <see cref="Seek"/> moves it (the seek bar);
+/// plays it (from the start once it has ended; at once, with <see cref="IsLooping"/> on), and pauses it again; while it
+/// isn't playing, <see cref="ShowsPlayButton"/> puts a play button over it. <see cref="Seek"/> moves it (the seek bar);
 /// <see cref="Tick"/> follows it as it plays (the window's timer), except while the bar is dragged. Leaving it stops it
 /// and lets go of its file. Events from a player it has left change nothing. A mute is saved at once; a volume set
-/// while a video plays is saved as the video is left (the slider sets many as it's dragged).
+/// while a video plays is saved as the video is left (the slider sets many as it's dragged). Repeat is saved at once.
 /// </summary>
 public sealed class VideoPlayback : ObservableObject
 {
@@ -28,6 +29,7 @@ public sealed class VideoPlayback : ObservableObject
     private static readonly TimeSpan EndSlack = TimeSpan.FromSeconds(0.5);
     private bool _isMuted;
     private double _volume;
+    private bool _isLooping;
     private bool _soundUnsaved; // a volume set while a video plays: saved once, as it's left (a slider drag sets many)
     private bool _started;      // played or moved along once: its own frame shows (until then, its still)
     private TimeSpan? _duration;
@@ -40,9 +42,10 @@ public sealed class VideoPlayback : ObservableObject
     {
         _prefs = prefs;
         _playerFactory = playerFactory;
-        (_isMuted, _volume) = prefs.Load();
+        (_isMuted, _volume, _isLooping) = prefs.Load();
         ToggleCommand = new RelayCommand(Toggle);
         ToggleMuteCommand = new RelayCommand(ToggleMute);
+        ToggleLoopCommand = new RelayCommand(ToggleLoop);
     }
 
     /// <summary>A video is the item quick view shows (playable or not).</summary>
@@ -63,7 +66,11 @@ public sealed class VideoPlayback : ObservableObject
     public bool IsPlaying
     {
         get => _isPlaying;
-        private set => SetProperty(ref _isPlaying, value);
+        private set
+        {
+            if (SetProperty(ref _isPlaying, value))
+                OnPropertyChanged(nameof(ShowsPlayButton));
+        }
     }
 
     /// <summary>The video can't be played here (no codec, no media player, the file unreachable).</summary>
@@ -184,6 +191,32 @@ public sealed class VideoPlayback : ObservableObject
     public ICommand ToggleCommand { get; }
 
     public ICommand ToggleMuteCommand { get; }
+
+    /// <summary>The repeat toggle (0.9.3 item 10).</summary>
+    public ICommand ToggleLoopCommand { get; }
+
+    /// <summary>
+    /// Repeat is on: a video that reaches its end while playing starts again from the start (0.9.3 item 10). App-wide,
+    /// kept with the sound; off the first time.
+    /// </summary>
+    public bool IsLooping
+    {
+        get => _isLooping;
+        private set => SetProperty(ref _isLooping, value);
+    }
+
+    /// <summary>Turns repeat on or off, and saves it at once.</summary>
+    public void ToggleLoop()
+    {
+        IsLooping = !_isLooping;
+        Save();
+    }
+
+    /// <summary>
+    /// The large play button at the centre of the video: a playable video that isn't playing (before its first play,
+    /// paused, at its end). While it plays, nothing covers it (0.9.3 item 9).
+    /// </summary>
+    public bool ShowsPlayButton => SpaceToggles && !_isPlaying;
 
     /// <summary>
     /// Whether a press is on the video: on its picture (the still, or its own frame once open), or anywhere while it
@@ -311,7 +344,7 @@ public sealed class VideoPlayback : ObservableObject
 
     private void Save()
     {
-        _prefs.Save(new PlaybackPrefs(_isMuted, _volume));
+        _prefs.Save(new PlaybackPrefs(_isMuted, _volume, _isLooping));
         _soundUnsaved = false;
     }
 
@@ -334,6 +367,16 @@ public sealed class VideoPlayback : ObservableObject
         // RealPlayerSequenceTests).
         if (_duration is { } length && player.Position < length - EndSlack)
             return;
+        if (_isLooping && _isPlaying && !_scrubbing)
+        {
+            // Repeat (0.9.3 item 10): from the start again, as a play at its end does, still playing. Not while the bar is
+            // held at the end (it would start over under the pointer), nor for an end reached paused (a seek there).
+            player.Rewind();
+            player.Play();
+            _position = 0;
+            RaiseTimeline();
+            return;
+        }
         _atEnd = true;
         IsPlaying = false; // the player itself isn't paused: paused at its end, a seek back lands at 0:00 (round 1, F1)
         if (!_scrubbing)
@@ -390,5 +433,6 @@ public sealed class VideoPlayback : ObservableObject
             return;
         OnPropertyChanged(nameof(StatusLine));
         OnPropertyChanged(nameof(SpaceToggles));
+        OnPropertyChanged(nameof(ShowsPlayButton));
     }
 }

@@ -52,6 +52,15 @@ public sealed class FolderNodeVm : ObservableObject
     public string Key => $"{RootId}|{RelDir}";
     public string Name { get; } = "";
     public bool IsRoot { get; }
+
+    /// <summary>The folder on disk (its root's path and <see cref="RelDir"/>): the row's tooltip (0.9.3 item 7).</summary>
+    public string FullPath { get; init; } = "";
+
+    /// <summary>
+    /// What tells a top-level folder apart from another of the same name ("Dropbox", "User profile": 0.9.3 item 6), shown
+    /// muted after its name; "" when none shares it. Never part of the name: renaming edits the alias alone.
+    /// </summary>
+    public string Disambiguator { get; init; } = "";
     public bool HasChildren { get; }
 
     /// <summary>

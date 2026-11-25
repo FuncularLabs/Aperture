@@ -38,6 +38,84 @@ public class ContextMenuTests
         });
     }
 
+    // --- 0.9.3 items 7 and 8: a folder's tooltip is its full path; every folder's menu opens its containing folder. ---
+
+    // The folder list's row and its menu, as the template makes them, for a node of the given kind.
+    private static (FrameworkElement Row, ContextMenu Menu) FolderRow(MainWindow window, App.ViewModels.FolderNodeVm node)
+    {
+        var tree = (TreeView)window.FindName("FolderTreeView");
+        var row = (FrameworkElement)tree.ItemTemplate.LoadContent();
+        row.DataContext = node;
+        var menu = row.ContextMenu ?? throw new Xunit.Sdk.XunitException("no folder menu");
+        menu.DataContext = node; // as the menu gets its row's when it opens
+        // Bindings on elements outside a window are made at DataBind priority: let them be.
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+        return (row, menu);
+    }
+
+    private static App.ViewModels.FolderNodeVm Node(bool isRoot)
+    {
+        var root = isRoot ? new App.ViewModels.RootVm(new Models.Root { Id = 1, Path = @"C:\Photos", Alias = "Photos" },
+            (_, _) => { }, (_, _) => { }, (_, _) => { }, (_, _) => { }) : null;
+        return new App.ViewModels.FolderNodeVm(1, isRoot ? "" : "Trips", isRoot ? "Photos" : "Trips", isRoot, hasChildren: false,
+            root, count: 1, (_, _) => []) { FullPath = isRoot ? @"C:\Photos" : @"C:\Photos\Trips" };
+    }
+
+    private static List<string?> VisibleHeaders(ContextMenu menu) =>
+        [.. menu.Items.OfType<Control>().Where(i => i.Visibility == Visibility.Visible)
+            .Select(i => i is MenuItem m ? m.Header as string : "—")];
+
+    [Fact]
+    public void TheFolderRowsToolTip_IsItsFullPath()
+    {
+        Sta.Run(() =>
+        {
+            var window = new MainWindow();
+            var (row, _) = FolderRow(window, Node(isRoot: false));
+
+            Assert.Equal("FullPath", PathOf(row, FrameworkElement.ToolTipProperty));
+            Assert.Equal(@"C:\Photos\Trips", row.ToolTip);
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void ATopLevelFolder_HasOpenContainingFolderFirst_ThenItsOwnItems()
+    {
+        Sta.Run(() =>
+        {
+            var window = new MainWindow();
+            var (_, menu) = FolderRow(window, Node(isRoot: true));
+            var headers = VisibleHeaders(menu);
+
+            Assert.Equal("Open containing folder", headers[0]);
+            Assert.Equal("—", headers[1]);
+            Assert.Contains("Include subfolders", headers);
+            Assert.Contains("Rename", headers);
+            Assert.Contains("Remove folder", headers);
+            Assert.DoesNotContain("Pause indexing", headers); // not indexing now
+            var open = (MenuItem)menu.Items[0];
+            Assert.Equal("Data.OpenFolderLocationCommand", PathOf(open, MenuItem.CommandProperty));
+            Assert.Same(menu.DataContext, open.CommandParameter); // the folder the menu was opened on
+            Assert.Equal(Visibility.Visible, menu.Visibility);
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void ASubfolder_HasAMenuOfThatAlone()
+    {
+        Sta.Run(() =>
+        {
+            var window = new MainWindow();
+            var (_, menu) = FolderRow(window, Node(isRoot: false));
+
+            Assert.Equal(Visibility.Visible, menu.Visibility);
+            Assert.Equal(["Open containing folder"], VisibleHeaders(menu));
+            window.Close();
+        });
+    }
+
     [Fact]
     public void TheTileMenu_HasMoveTo_AfterCut()
     {

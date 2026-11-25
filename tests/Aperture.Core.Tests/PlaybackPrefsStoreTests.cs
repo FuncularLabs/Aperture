@@ -25,6 +25,34 @@ public class PlaybackPrefsStoreTests
         Assert.Equal(new PlaybackPrefs(false, 0.8), new PlaybackPrefsStore(path).Load());
     }
 
+    [Theory]
+    [InlineData("{\"muted\": false, \"volume\": 0.3, \"loop\": true}", true)]
+    [InlineData("{\"muted\": false, \"volume\": 0.3, \"Loop\": true}", true)]  // any case
+    [InlineData("{\"muted\": false, \"volume\": 0.3}", false)]                   // missing: off (0.9.3 item 10)
+    [InlineData("{\"muted\": false, \"volume\": 0.3, \"loop\": \"yes\"}", false)] // the wrong kind: off
+    [InlineData("{\"muted\": false, \"volume\": 0.3, \"loop\": 1}", false)]
+    public void Loop_IsReadLikeTheRest(string json, bool loop)
+    {
+        using var dir = new TempDir();
+        var path = dir.Combine(PlaybackPrefsStore.FileName);
+        File.WriteAllText(path, json);
+
+        Assert.Equal(new PlaybackPrefs(false, 0.3, loop), new PlaybackPrefsStore(path).Load());
+    }
+
+    [Fact]
+    public void Loop_RoundTrips_AndTheDefaultIsOff()
+    {
+        using var dir = new TempDir();
+        var path = dir.Combine(PlaybackPrefsStore.FileName);
+        Assert.False(PlaybackPrefs.Default.Loop);
+
+        new PlaybackPrefsStore(path).Save(new PlaybackPrefs(Muted: true, Volume: 0.5, Loop: true));
+
+        Assert.Equal(new PlaybackPrefs(true, 0.5, true), new PlaybackPrefsStore(path).Load());
+        Assert.Contains("\"loop\":true", File.ReadAllText(path));
+    }
+
     [Fact]
     public void Missing_IsNeverPlayed()
     {
