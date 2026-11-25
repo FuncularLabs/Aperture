@@ -535,6 +535,82 @@ public sealed class LibraryService : IDisposable
         return Path.Combine([.. parts]);
     }
 
+    // --- Delete (0.9.3 item 3) ------------------------------------------------
+
+    /// <summary>
+    /// Deletes the files (to the Recycle Bin unless <paramref name="permanent"/>) through <paramref name="shell"/>, on a pool
+    /// thread, tracked as a move is: a switch or exit waits for it, and its token (or the shutdown) stops it before the next
+    /// file. Then each deleted file's rows (every one the request names) and their thumbnails go, each only if it's still
+    /// where it was read; a library busy past <see cref="DeleteBusyTimeout"/> keeps the rows for the folder's next run
+    /// (<see cref="DeleteResult.RowsRemoved"/> false). One outcome per file, in order.
+    /// </summary>
+    public Task<DeleteResult> DeleteFilesAsync(
+        IReadOnlyList<DeleteRequest> files, bool permanent, IShellDelete shell, IntPtr owner, CancellationToken ct = default)
+    {
+        lock (_indexLock)
+        {
+            ObjectDisposedException.ThrowIf(_shuttingDown, this);
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, ct);
+            var task = Task.Run(() =>
+            {
+                try
+                {
+                    var done = FileDeleter.Delete([.. files.Select(f => f.Path)], permanent, shell, owner, linked.Token);
+                    var gone = files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).SelectMany(f => f.Rows).ToList();
+                    return new DeleteResult(done, gone.Count == 0 || RemoveRows(gone));
+                }
+                finally { linked.Dispose(); }
+            });
+            _indexTasks.RemoveAll(t => t.IsCompleted);
+            _indexTasks.Add(task);
+            return task;
+        }
+    }
+
+    /// <summary>How long a delete waits for a busy library before leaving the rows to the folder's next run.</summary>
+    internal TimeSpan DeleteBusyTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    // The deleted files' rows, each only where it was read, and their thumbnails; false when the library stayed busy (the
+    // rows stay: the next run of their folder finds the files gone and removes them).
+    private bool RemoveRows(IReadOnlyList<ItemKey> rows)
+    {
+        var ids = new List<long>();
+        try
+        {
+            using var conn = _db.OpenMetadata();
+            conn.DefaultTimeout = Math.Max(1, (int)Math.Ceiling(DeleteBusyTimeout.TotalSeconds));
+            using var tx = conn.BeginTransaction();
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "DELETE FROM items WHERE root_id = @root AND rel_path = @rel RETURNING id;";
+            var root = cmd.Parameters.Add("@root", Microsoft.Data.Sqlite.SqliteType.Integer);
+            var rel = cmd.Parameters.Add("@rel", Microsoft.Data.Sqlite.SqliteType.Text);
+            foreach (var row in rows)
+            {
+                root.Value = row.RootId;
+                rel.Value = row.RelPath;
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    ids.Add(reader.GetInt64(0));
+            }
+            tx.Commit();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode is 5 or 6) // SQLITE_BUSY, SQLITE_LOCKED
+        {
+            return false;
+        }
+        try
+        {
+            if (ids.Count > 0)
+                new ThumbnailStore(_db).DeleteForItems(ids);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        {
+            // A thumbnail left behind is pruned with the cache; the row is what the grid reads.
+        }
+        return true;
+    }
+
     /// <summary>Test seam: runs on the move's thread as it comes to each file, before it's moved.</summary>
     internal Action<string>? MovingFile { get; set; }
 

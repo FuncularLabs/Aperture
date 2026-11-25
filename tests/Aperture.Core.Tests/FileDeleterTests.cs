@@ -1,0 +1,248 @@
+using Aperture.Core.Library;
+using Aperture.Core.Tests.Support;
+
+namespace Aperture.Core.Tests;
+
+/// <summary>
+/// Delete's engine (0.9.3 item 3; test-plan review M1): Windows' own delete (<c>IFileOperation</c>), one operation for all
+/// the files, with each file's outcome. The real operation runs here in permanent mode on temporary files only (it never
+/// reaches the Recycle Bin); the recycle path differs only in its flags, a pure function tested below, and is a hand
+/// check. How Windows' answer reads, per file, is a pure function too.
+/// </summary>
+public class FileDeleterTests
+{
+    private const int SharingViolation = unchecked((int)0x80070020);
+    private const int LockViolation = unchecked((int)0x80070021);
+    private const int AccessDenied = unchecked((int)0x80070005);
+    private const int Cancelled = unchecked((int)0x800704C7);
+    private const int TooLong = unchecked((int)0x800700CE);
+    private const int Unspecified = unchecked((int)0x80004005);
+    // What IFileOperation itself said in the real tests below (Windows 11): a file open elsewhere; one the user may not delete;
+    // a file it deleted.
+    private const int CopyEngineSharingViolation = unchecked((int)0x80270027);
+    private const int CopyEngineAccessDenied = unchecked((int)0x80270021);
+    private const int CopyEngineDone = 0x00270008;
+
+    [Theory]
+    [InlineData(false, null, false, false, DeleteOutcome.Deleted)]          // gone afterwards: deleted, whatever was said
+    [InlineData(false, SharingViolation, false, false, DeleteOutcome.Deleted)]
+    [InlineData(true, SharingViolation, false, false, DeleteOutcome.InUse)]
+    [InlineData(true, LockViolation, false, false, DeleteOutcome.InUse)]
+    [InlineData(true, CopyEngineSharingViolation, false, true, DeleteOutcome.InUse)]
+    [InlineData(true, CopyEngineAccessDenied, false, true, DeleteOutcome.AccessDenied)]
+    [InlineData(false, CopyEngineDone, false, true, DeleteOutcome.Deleted)]
+    [InlineData(true, AccessDenied, false, false, DeleteOutcome.AccessDenied)]
+    [InlineData(true, TooLong, false, false, DeleteOutcome.TooLong)]
+    [InlineData(true, Cancelled, false, true, DeleteOutcome.Kept)]          // a No (or Cancel) at Windows' warning
+    [InlineData(true, 0, false, false, DeleteOutcome.Kept)]                 // Windows said fine, and it's there: skipped
+    [InlineData(true, null, false, true, DeleteOutcome.Kept)]               // never reached: the user cancelled the rest
+    [InlineData(true, null, false, false, DeleteOutcome.NotDeleted)]        // never reached, for no reason given
+    [InlineData(true, null, true, true, DeleteOutcome.Stopped)]             // Aperture stopped it (a switch, exit)
+    [InlineData(true, Cancelled, true, true, DeleteOutcome.Stopped)]
+    [InlineData(true, Unspecified, false, false, DeleteOutcome.NotDeleted)]
+    public void Outcomes_FromWhatWindowsSaid(bool stillThere, int? hr, bool stopped, bool aborted, DeleteOutcome outcome) =>
+        Assert.Equal(outcome, FileDeleter.Classify(stillThere, hr, stopped, aborted));
+
+    [Fact]
+    public void TheRecycleFlags_AskBeforeDestroying()
+    {
+        const uint AllowUndo = 0x40, NoConfirmation = 0x10, Silent = 0x4, NoErrorUi = 0x400, WantNukeWarning = 0x4000, RecycleOnDelete = 0x80000;
+
+        var recycle = FileDeleter.OperationFlags(recycle: true);
+        var permanent = FileDeleter.OperationFlags(recycle: false);
+
+        Assert.Equal(AllowUndo | RecycleOnDelete | NoConfirmation | WantNukeWarning | NoErrorUi | Silent, recycle);
+        Assert.Equal(NoConfirmation | NoErrorUi | Silent, permanent); // the user already confirmed: nothing more to ask
+    }
+
+    [Fact]
+    public void Permanent_DeletesForReal_ALockedFileIsInUse_AReadOnlyOneGoes()
+    {
+        using var dir = new TempDir();
+        var a = dir.Combine("a.jpg");
+        var readOnly = dir.Combine("read-only.jpg");
+        var locked = dir.Combine("locked.jpg");
+        foreach (var path in new[] { a, readOnly, locked })
+            File.WriteAllText(path, "x");
+        File.SetAttributes(readOnly, FileAttributes.ReadOnly);
+
+        IReadOnlyList<FileDelete> done;
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            done = FileDeleter.Delete([a, readOnly, locked], permanent: true, FileDeleter.Windows, IntPtr.Zero, CancellationToken.None);
+
+        Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.Deleted, DeleteOutcome.InUse], done.Select(d => d.Outcome));
+        Assert.Equal([a, readOnly, locked], done.Select(d => d.Path));
+        Assert.False(File.Exists(a));
+        Assert.False(File.Exists(readOnly));
+        Assert.True(File.Exists(locked));
+    }
+
+    [Fact]
+    public void Permanent_AFileInUseFirst_DoesntStopTheRest()
+    {
+        // Windows' delete goes on past a file it can't delete (no early failure), and says it was cut short: the rest go.
+        using var dir = new TempDir();
+        var locked = dir.Combine("locked.jpg");
+        var b = dir.Combine("b.jpg");
+        File.WriteAllText(locked, "x");
+        File.WriteAllText(b, "x");
+
+        IReadOnlyList<FileDelete> done;
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            done = FileDeleter.Delete([locked, b], permanent: true, FileDeleter.Windows, IntPtr.Zero, CancellationToken.None);
+
+        Assert.Equal([DeleteOutcome.InUse, DeleteOutcome.Deleted], done.Select(d => d.Outcome));
+        Assert.False(File.Exists(b));
+    }
+
+    [Fact]
+    public void Permanent_AFileTheUserMayNotDelete_IsAccessDenied()
+    {
+        using var dir = new TempDir();
+        var sub = dir.Combine("sub");
+        Directory.CreateDirectory(sub);
+        var denied = Path.Combine(sub, "denied.jpg");
+        File.WriteAllText(denied, "x");
+        Acl.DenyDelete(denied);
+        try
+        {
+            var done = FileDeleter.Delete([denied], permanent: true, FileDeleter.Windows, IntPtr.Zero, CancellationToken.None);
+
+            Assert.Equal(DeleteOutcome.AccessDenied, Assert.Single(done).Outcome);
+            Assert.True(File.Exists(denied));
+        }
+        finally
+        {
+            Acl.RestoreDelete(denied);
+        }
+    }
+
+    [Fact]
+    public void Permanent_APathOverMaxPath_IsDeleted()
+    {
+        using var dir = new TempDir();
+        var deep = dir.Path;
+        while (deep.Length < 270)
+            deep = Path.Combine(deep, new string('d', 40));
+        Directory.CreateDirectory(deep);
+        var file = Path.Combine(deep, "long.jpg");
+        File.WriteAllText(file, "x");
+
+        var done = FileDeleter.Delete([file], permanent: true, FileDeleter.Windows, IntPtr.Zero, CancellationToken.None);
+
+        Assert.True(file.Length > 260);
+        Assert.Equal(DeleteOutcome.Deleted, Assert.Single(done).Outcome);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public void AGoneFileInTheBatch_CountsDeleted_TheRestStillGo()
+    {
+        using var dir = new TempDir();
+        var gone = dir.Combine("gone.jpg");
+        var b = dir.Combine("b.jpg");
+        File.WriteAllText(b, "x");
+        var shell = new RecordingShell(FileDeleter.Windows);
+
+        var done = FileDeleter.Delete([gone, b], permanent: true, shell, IntPtr.Zero, CancellationToken.None);
+
+        Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.Deleted], done.Select(d => d.Outcome));
+        Assert.False(File.Exists(b));
+        Assert.Equal([b], Assert.Single(shell.Asked)); // Windows is given only what's there
+    }
+
+    [Fact]
+    public void ANameReadAsAnother_IsNotDeleted()
+    {
+        // "a.jpg." is read by Windows' usual rules as "a.jpg": deleting it would delete a.jpg (X6). Permanent mode, so a
+        // mutant without the check can't put a.jpg in the Recycle Bin (test-plan review m1).
+        using var dir = new TempDir();
+        var a = dir.Combine("a.jpg");
+        File.WriteAllText(a, "x");
+        var shell = new RecordingShell(FileDeleter.Windows);
+
+        var done = FileDeleter.Delete([a + ".", a + " "], permanent: true, shell, IntPtr.Zero, CancellationToken.None);
+
+        Assert.All(done, d => Assert.Equal(DeleteOutcome.NameReadAsAnother, d.Outcome));
+        Assert.True(File.Exists(a));
+        Assert.Empty(shell.Asked);
+    }
+
+    [Fact]
+    public void AStoppedDelete_StopsBeforeTheNextFile()
+    {
+        using var dir = new TempDir();
+        var paths = new[] { dir.Combine("1.jpg"), dir.Combine("2.jpg"), dir.Combine("3.jpg") };
+        foreach (var path in paths)
+            File.WriteAllText(path, "x");
+        using var stop = new CancellationTokenSource();
+        var shell = new ShellFileOperation { DeletingItem = _ => stop.Cancel() }; // stopped as the first file goes
+
+        var done = FileDeleter.Delete(paths, permanent: true, shell, IntPtr.Zero, stop.Token);
+
+        Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.Stopped, DeleteOutcome.Stopped], done.Select(d => d.Outcome));
+        Assert.True(File.Exists(paths[1]));
+        Assert.True(File.Exists(paths[2]));
+    }
+
+    [Fact]
+    public void StoppedBeforeItBegins_TouchesNothing()
+    {
+        using var dir = new TempDir();
+        var a = dir.Combine("a.jpg");
+        File.WriteAllText(a, "x");
+        var shell = new RecordingShell(FileDeleter.Windows);
+
+        var done = FileDeleter.Delete([a], permanent: true, shell, IntPtr.Zero, new CancellationToken(canceled: true));
+
+        Assert.Equal(DeleteOutcome.Stopped, Assert.Single(done).Outcome);
+        Assert.True(File.Exists(a));
+        Assert.Empty(shell.Asked);
+    }
+
+    [Fact]
+    public void TheRefusingDeleter_DeletesNothing()
+    {
+        using var dir = new TempDir();
+        var a = dir.Combine("a.jpg");
+        File.WriteAllText(a, "x");
+
+        var done = FileDeleter.Delete([a], permanent: false, FileDeleter.Refusing, IntPtr.Zero, CancellationToken.None);
+
+        Assert.Equal(DeleteOutcome.NotDeleted, Assert.Single(done).Outcome);
+        Assert.True(File.Exists(a));
+    }
+
+    [Fact]
+    public void WhatWindowsSaysOfEachFile_IsMatchedToIt_InWhateverOrderItSays()
+    {
+        using var dir = new TempDir();
+        var a = dir.Combine("a.jpg");
+        var b = dir.Combine("b.jpg");
+        File.WriteAllText(a, "x");
+        File.WriteAllText(b, "x");
+        var shell = new ScriptedShell(paths => new ShellDeleteRun(
+            [new ShellItemResult(paths[1].ToUpperInvariant(), AccessDenied, false), new ShellItemResult(paths[0], SharingViolation, false)],
+            Aborted: false));
+
+        var done = FileDeleter.Delete([a, b], permanent: false, shell, IntPtr.Zero, CancellationToken.None);
+
+        Assert.Equal([DeleteOutcome.InUse, DeleteOutcome.AccessDenied], done.Select(d => d.Outcome));
+    }
+
+    private sealed class RecordingShell(IShellDelete inner) : IShellDelete
+    {
+        public List<IReadOnlyList<string>> Asked { get; } = [];
+
+        public ShellDeleteRun Delete(IReadOnlyList<string> paths, bool recycle, IntPtr owner, CancellationToken ct)
+        {
+            Asked.Add(paths);
+            return inner.Delete(paths, recycle, owner, ct);
+        }
+    }
+
+    private sealed class ScriptedShell(Func<IReadOnlyList<string>, ShellDeleteRun> run) : IShellDelete
+    {
+        public ShellDeleteRun Delete(IReadOnlyList<string> paths, bool recycle, IntPtr owner, CancellationToken ct) => run(paths);
+    }
+}

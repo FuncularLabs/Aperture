@@ -1,0 +1,32 @@
+<Window x:Class="Aperture.App.DeleteDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Delete" Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="#F7F8FA" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        Icon="Assets/aperture.ico">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Ink" Color="#1F2430" />
+        <SolidColorBrush x:Key="Muted" Color="#8A90A0" />
+        <SolidColorBrush x:Key="Accent" Color="#3A72F0" />
+        <SolidColorBrush x:Key="Danger" Color="#C8323C" />
+    </Window.Resources>
+
+    <!-- 0.9.3 item 3: Delete's question. To the Recycle Bin: a "Never ask again" box, Delete the default. For good: no box,
+         Cancel the default (Enter doesn't delete for good). Esc and the close box delete nothing. -->
+    <StackPanel Margin="20">
+        <TextBlock x:Name="QuestionText" Foreground="{StaticResource Ink}" FontWeight="Bold" FontSize="15"
+                   TextWrapping="Wrap" />
+        <TextBlock x:Name="DetailText" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,6,0,14"
+                   TextWrapping="Wrap" />
+        <CheckBox x:Name="NeverAskCheck" Content="Never ask again" IsChecked="False" Foreground="{StaticResource Ink}"
+                  FontSize="13" />
+        <TextBlock x:Name="NeverAskNote" Foreground="{StaticResource Muted}" FontSize="11" Margin="22,2,0,0"
+                   TextWrapping="Wrap"
+                   Text="You can turn the question back on in the menu (☰), under Settings: Ask before deleting." />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button x:Name="DeleteButton" Content="Delete" Padding="14,6" Margin="0,0,8,0" Click="OnDelete" />
+            <Button x:Name="CancelButton" Content="Cancel" Padding="14,6" IsCancel="True" Click="OnCancel" />
+        </StackPanel>
+    </StackPanel>
+</Window>

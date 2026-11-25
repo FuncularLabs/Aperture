@@ -475,6 +475,23 @@ public class MainWindowTemplateTests
     }
 
     [Fact]
+    public void TheMenusSettings_HaveAskBeforeDeleting_BoundTwoWay()
+    {
+        // 0.9.3 item 3: where "Never ask again" is undone.
+        Sta.Run(() =>
+        {
+            var window = new MainWindow();
+            var box = (CheckBox)window.FindName("AskBeforeDeletingCheck");
+
+            Assert.Equal("Ask before deleting", box.Content);
+            var binding = BindingOperations.GetBinding(box, ToggleButton.IsCheckedProperty)!;
+            Assert.Equal("AskBeforeDeleting", binding.Path.Path);
+            Assert.NotEqual(BindingMode.OneWay, binding.Mode); // a CheckBox's IsChecked binds two-way by default
+            window.Close();
+        });
+    }
+
+    [Fact]
     public void TheGridHasOneTileMenu_ActingOnItsDataContext()
     {
         Sta.Run(() =>

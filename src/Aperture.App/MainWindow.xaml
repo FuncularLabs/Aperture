@@ -466,6 +466,10 @@
                             <CheckBox Content="Start with Windows" IsChecked="{Binding StartWithWindows}"
                                       Margin="0,0,0,12"
                                       ToolTip="Launch Aperture when you sign in to Windows." />
+                            <!-- 0.9.3 item 3: Delete's question (its "Never ask again" turns this off). -->
+                            <CheckBox x:Name="AskBeforeDeletingCheck" Content="Ask before deleting"
+                                      IsChecked="{Binding AskBeforeDeleting}" Margin="0,0,0,12"
+                                      ToolTip="Ask before sending files to the Recycle Bin. Deleting permanently always asks." />
 
                             <TextBlock Text="Caption format" Foreground="{StaticResource Ink}" FontSize="12"
                                        FontWeight="SemiBold" Margin="0,0,0,4" />

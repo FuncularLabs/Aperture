@@ -142,6 +142,7 @@ public partial class App : Application
             // Move to… names another library that indexes the folder chosen (0.9.2 M2); none when one is pinned.
             OtherLibraries = () => _catalog?.OtherLibraryFolders() ?? [],
             Prefs = _prefs,
+            Deleter = FileDeleter.Windows, // Windows' own delete; a view without it (tests) deletes nothing
         };
 
     // Gives up the window as soon as this copy starts closing (or has failed to start), before the settings save and

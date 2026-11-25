@@ -156,8 +156,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CopyImageCommand = new RelayCommand<TileVm>(CopyImage);
         CopyFileCommand = new RelayCommand<TileVm>(t => PutFileOnClipboard(t, cut: false));
         CutFileCommand = new RelayCommand<TileVm>(t => PutFileOnClipboard(t, cut: true));
-        MoveToCommand = new RelayCommand<TileVm>(t => _ = MoveToAsync(t), _ => !IsMoving);
-        MoveToFolderCommand = new RelayCommand<MoveToChoice>(c => _ = MoveToAsync(c?.Tile, c?.Path ?? ""), _ => !IsMoving);
+        MoveToCommand = new RelayCommand<TileVm>(t => _ = MoveToAsync(t), _ => !IsMoving && !IsDeleting);
+        MoveToFolderCommand = new RelayCommand<MoveToChoice>(c => _ = MoveToAsync(c?.Tile, c?.Path ?? ""), _ => !IsMoving && !IsDeleting);
+        DeleteCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: false), _ => !IsMoving && !IsDeleting);
+        DeletePermanentlyCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: true), _ => !IsMoving && !IsDeleting);
         CopyShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: false));
         CutShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: true));
         OpenContainingFolderCommand = new RelayCommand<TileVm>(OpenContainingFolder);
@@ -1137,8 +1139,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Move to a recent folder (0.9.3 item 2): as if it had been picked; unavailable while a move runs.</summary>
     public ICommand MoveToFolderCommand { get; }
 
-    public ICommand DeleteCommand { get; } = new RelayCommand<TileVm>(_ => { });
-    public ICommand DeletePermanentlyCommand { get; } = new RelayCommand<TileVm>(_ => { });
+    /// <summary>The grid's Delete (0.9.3 item 3): the same files as Cut, to the Recycle Bin.</summary>
+    public ICommand DeleteCommand { get; }
+
+    /// <summary>Delete permanently… (Shift+right-click): the same files, for good, always asked first.</summary>
+    public ICommand DeletePermanentlyCommand { get; }
 
     /// <summary>
     /// The user's app-wide preferences (0.9.3: Move to's recent folders, Delete's question). App gives every library's view
@@ -1628,7 +1633,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>"Moving 3 files to “Trips”…" while a move runs; empty otherwise.</summary>
+    /// <summary>"Moving 3 files to “Trips”…" while a move runs, "Deleting 3 files…" while a delete does; empty otherwise.</summary>
     public string MoveText
     {
         get => _moveText;
@@ -1746,7 +1751,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private async Task MoveToAsync(TileVm? tile, string? recent = null)
     {
-        if (_closing || IsMoving)
+        if (_closing || IsMoving || IsDeleting)
             return;
         // Not checked on disk here (a large selection on a slow drive would hold the window: round 1, F6); the move
         // says which were no longer there.
@@ -1821,6 +1826,150 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             MoveText = "";
             IsMoving = false;
+        }
+    }
+
+    // --- Delete (0.9.3 item 3) ---------------------------------------------------------------------------------------
+
+    private bool _isDeleting;
+
+    /// <summary>A delete is running: Delete and Move to are unavailable, and the status bar says so (<see cref="MoveText"/>).</summary>
+    public bool IsDeleting
+    {
+        get => _isDeleting;
+        private set
+        {
+            if (SetProperty(ref _isDeleting, value))
+                CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    /// <summary>
+    /// Windows' delete, which the app gives every library's view (<see cref="FileDeleter.Windows"/>); until then (tests)
+    /// one that deletes nothing, so no test reaches the Recycle Bin (X10).
+    /// </summary>
+    internal IShellDelete Deleter { get; init; } = FileDeleter.Refusing;
+
+    /// <summary>The window Windows' own warning belongs to (it can't recycle a file). Settable for tests.</summary>
+    internal Func<IntPtr> DeleteOwner { get; set; } = () =>
+        System.Windows.Application.Current?.MainWindow is { } window ? new System.Windows.Interop.WindowInteropHelper(window).Handle : IntPtr.Zero;
+
+    /// <summary>Asks before a delete (<see cref="DeleteDialog"/>). Settable for tests.</summary>
+    internal Func<DeleteQuestion, DeleteAnswer> ConfirmDelete { get; set; } = AskDeleteWithDialog;
+
+    /// <summary>Says what a delete left where it was. Settable for tests.</summary>
+    internal Action<string> ShowDeleteSummary { get; set; } = summary =>
+        System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!, summary, "Delete",
+            System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+
+    private static DeleteAnswer AskDeleteWithDialog(DeleteQuestion question)
+    {
+        var dialog = new DeleteDialog(question) { Owner = System.Windows.Application.Current?.MainWindow };
+        dialog.ShowDialog();
+        return dialog.Answer;
+    }
+
+    /// <summary>
+    /// Delete asks before sending files to the Recycle Bin (the ☰ menu's "Ask before deleting"; the question's "Never ask
+    /// again" turns it off). App-wide, kept with the user's preferences. A permanent delete always asks.
+    /// </summary>
+    public bool AskBeforeDeleting
+    {
+        get => Prefs.Current.AskBeforeDeleting;
+        set
+        {
+            if (value == Prefs.Current.AskBeforeDeleting)
+                return;
+            Prefs.Update(p => p with { AskBeforeDeleting = value });
+            OnPropertyChanged();
+        }
+    }
+
+    private static string DeleteReason(DeleteOutcome outcome) => outcome switch
+    {
+        DeleteOutcome.InUse => "in use by another program",
+        DeleteOutcome.AccessDenied => "Windows didn't allow it",
+        DeleteOutcome.Kept => "kept: you chose not to delete it for good",
+        DeleteOutcome.TooLong => "its path is too long",
+        DeleteOutcome.Stopped => "not reached: Aperture stopped the delete",
+        DeleteOutcome.NameReadAsAnother => "Windows reads its name as another file's, so it wasn't touched",
+        _ => "couldn't be deleted",
+    };
+
+    /// <summary>What a delete left where it was (X5); null when it deleted them all.</summary>
+    internal static string? DeleteSummary(IReadOnlyList<FileDelete> done)
+    {
+        var notDeleted = done.Where(d => d.Outcome != DeleteOutcome.Deleted).ToList();
+        if (notDeleted.Count == 0)
+            return null;
+        return $"Deleted {done.Count - notDeleted.Count:n0} of {Files(done.Count)}.\n\nNot deleted:\n" + string.Join("\n",
+            notDeleted.GroupBy(d => DeleteReason(d.Outcome)).Select(g => $"• {g.Count():n0} — {g.Key}"));
+    }
+
+    /// <summary>
+    /// Delete and Delete permanently… (0.9.3 item 3): the files the action is for, asked about first (for good: always;
+    /// to the Recycle Bin: unless turned off), then deleted off the UI thread (tracked by the library). Every row the
+    /// window shows for each file goes with it; the deleted leave the grid at once; what wasn't deleted is said; each
+    /// affected folder that isn't watched or paused is indexed again, as after a move. Tags and notes stay.
+    /// </summary>
+    private async Task DeleteAsync(TileVm? tile, bool permanent)
+    {
+        if (_closing || IsMoving || IsDeleting)
+            return;
+        var targets = ActionTargets(tile, onDisk: false); // the move's rule: checked by the delete, not here (round 1, F6)
+        if (targets.Count == 0)
+            return;
+        if (permanent || AskBeforeDeleting)
+        {
+            var answer = ConfirmDelete(new DeleteQuestion(permanent, targets.Count, targets.Count == 1 ? targets[0].FileName : null));
+            if (!answer.Go || _closing)
+                return;
+            if (!permanent && answer.NeverAsk)
+                AskBeforeDeleting = false;
+        }
+        // Every row the window shows for a file (two folders of the library can hold it): it goes once, they all go.
+        var rowsOf = _allRows.ToLookup(r => r.FullPath, StringComparer.OrdinalIgnoreCase);
+        var requests = targets.Select(t => new DeleteRequest(t.FullPath,
+            [.. rowsOf[t.FullPath].Select(r => new ItemKey(r.Item.RootId, r.Item.RelPath)).DefaultIfEmpty(new ItemKey(t.Item.RootId, t.Item.RelPath))])).ToList();
+
+        IsDeleting = true;
+        try
+        {
+            MoveText = targets.Count == 1 ? $"Deleting “{targets[0].FileName}”…" : $"Deleting {Files(targets.Count)}…";
+            var result = await _library.DeleteFilesAsync(requests, permanent, Deleter, DeleteOwner());
+            if (_closing)
+                return;
+            var deleted = result.Files.Where(d => d.Outcome == DeleteOutcome.Deleted)
+                .Select(d => d.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (deleted.Count > 0)
+            {
+                // Out of the grid at once, from the outcomes (a library too busy to drop their rows keeps them until its
+                // next run: they mustn't show meanwhile), then read again as the library has them now.
+                SetRows(new LibraryContents([.. _allRows.Where(r => !deleted.Contains(r.FullPath))], _hiddenFolders), null);
+                RequestBuildView();
+                var affected = requests.Where(r => deleted.Contains(r.Path)).SelectMany(r => r.Rows).Select(k => k.RootId).Distinct().ToList();
+                foreach (var rootId in affected)
+                    RequestRefresh(rows: result.RowsRemoved, tree: true, countRoot: rootId);
+                foreach (var rootId in affected)
+                {
+                    bool paused;
+                    lock (_indexLock)
+                        paused = _pausedRoots.Contains(rootId);
+                    if (!paused && !_library.IsWatching(rootId) && Roots.FirstOrDefault(r => r.Id == rootId) is { } rootVm)
+                        _ = IndexRootAsync(rootVm.Model, watchAfter: false); // a watched folder follows by its watcher
+                }
+            }
+            if (DeleteSummary(result.Files) is { } summary)
+                ShowDeleteSummary(summary);
+        }
+        catch (ObjectDisposedException) when (_closing)
+        {
+            // The library closed (a switch, exit) as the delete was asked for: nothing was started.
+        }
+        finally
+        {
+            MoveText = "";
+            IsDeleting = false;
         }
     }
 

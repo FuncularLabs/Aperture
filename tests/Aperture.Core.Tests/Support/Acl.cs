@@ -30,6 +30,36 @@ public static class Acl
         file.SetAccessControl(security);
     }
 
+    /// <summary>
+    /// Denies deleting <paramref name="path"/>: the file's own Delete, and its folder's Delete-children, so neither grants
+    /// it (0.9.3: a file the user may not delete).
+    /// </summary>
+    public static void DenyDelete(string path)
+    {
+        var file = new FileInfo(path);
+        var security = file.GetAccessControl();
+        security.AddAccessRule(Deny(FileSystemRights.Delete));
+        file.SetAccessControl(security);
+        var folder = file.Directory!;
+        var folderSecurity = folder.GetAccessControl();
+        folderSecurity.AddAccessRule(Deny(FileSystemRights.DeleteSubdirectoriesAndFiles));
+        folder.SetAccessControl(folderSecurity);
+    }
+
+    public static void RestoreDelete(string path)
+    {
+        var file = new FileInfo(path);
+        var folder = file.Directory!;
+        var folderSecurity = folder.GetAccessControl();
+        folderSecurity.RemoveAccessRule(Deny(FileSystemRights.DeleteSubdirectoriesAndFiles));
+        folder.SetAccessControl(folderSecurity);
+        if (!file.Exists)
+            return;
+        var security = file.GetAccessControl();
+        security.RemoveAccessRule(Deny(FileSystemRights.Delete));
+        file.SetAccessControl(security);
+    }
+
     public static void DenyCreateFiles(string dir)
     {
         var folder = new DirectoryInfo(dir);

@@ -1,0 +1,353 @@
+using System.Windows.Threading;
+using Aperture.App;
+using Aperture.App.Services;
+using Aperture.App.ViewModels;
+using Aperture.Core.Library;
+using Aperture.Core.Settings;
+using Aperture.Core.Tests.Support;
+
+namespace Aperture.Core.Tests;
+
+/// <summary>
+/// Delete on the grid (0.9.3 item 3; Paul: "By default it sends items to the Recycle Bin and shows a confirmation/warning
+/// with a "Never ask again" checkbox. … Permanent delete always shows a confirmation/warning that can't be turned off").
+/// A real view model on a real library of real files; the question, the summary and the deleter are its seams (the
+/// deleter here deletes for real, permanently, whatever it's asked: never the Recycle Bin).
+/// </summary>
+public class DeleteFilesTests
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+    private const int InUseHr = unchecked((int)0x80270027);
+
+    private sealed class FakeShell : IShellDelete
+    {
+        public List<(IReadOnlyList<string> Paths, bool Recycle)> Calls { get; } = [];
+        public HashSet<string> Busy { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> Kept { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public ManualResetEventSlim? Hold { get; set; }
+
+        public ShellDeleteRun Delete(IReadOnlyList<string> paths, bool recycle, IntPtr owner, CancellationToken ct)
+        {
+            Calls.Add((paths, recycle));
+            Hold?.Wait(TimeSpan.FromSeconds(30));
+            return new ShellDeleteRun([.. paths.Select(p =>
+            {
+                if (Busy.Contains(p))
+                    return new ShellItemResult(p, InUseHr, false);
+                if (Kept.Contains(p))
+                    return new ShellItemResult(p, 0x00270005, false); // skipped: a No at Windows' warning
+                File.Delete(p);
+                return new ShellItemResult(p, 0x00270008, false);
+            })], Aborted: Busy.Count + Kept.Count > 0);
+        }
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        public TempDir Data { get; } = new();
+        public TempDir Photos { get; } = new();
+        public LibraryService Library { get; }
+        public AppPrefsStore Store { get; } = AppPrefsStore.InMemory();
+        public FakeShell Shell { get; } = new();
+        public MainViewModel Vm { get; }
+        public List<DeleteQuestion> Questions { get; } = [];
+        public DeleteAnswer Answer { get; set; } = new(Go: true, NeverAsk: false);
+        public List<string> Summaries { get; } = [];
+        public List<long> Indexed { get; } = [];
+
+        public Fixture(bool nested = false)
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            foreach (var name in new[] { "a.jpg", "b.jpg", "c.jpg" })
+                TestImages.Write(Photos.Combine("Photos", name), 32, 24);
+            TestImages.Write(Photos.Combine("Photos", "Trips", "t.jpg"), 32, 24);
+            Library = new LibraryService(Data.Path);
+            Library.IndexRoot(Library.AddRoot(Photos.Combine("Photos"), "Photos"));
+            if (nested)
+                Library.IndexRoot(Library.AddRoot(Photos.Combine("Photos", "Trips"), "Trips"));
+            Library.IndexStarting = root => Indexed.Add(root.Id);
+            Vm = new MainViewModel(Library, new ThumbnailService(Library))
+            {
+                Prefs = Store,
+                Deleter = Shell,
+                ConfirmDelete = question =>
+                {
+                    Questions.Add(question);
+                    return Answer;
+                },
+                ShowDeleteSummary = Summaries.Add,
+            };
+            Assert.True(Sta.PumpUntil(() => Vm.LoadedItemCount is not null && !Vm.IsLoadingView && Tiles.Count >= 4, Wait));
+        }
+
+        public List<TileVm> Tiles => Vm.ItemsView?.Cast<object>().OfType<TileVm>().ToList() ?? [];
+
+        public TileVm Tile(string name) => Tiles.First(t => t.FileName == name);
+
+        public string PathOf(string name) => name == "t.jpg" ? Photos.Combine("Photos", "Trips", name) : Photos.Combine("Photos", name);
+
+        public void Select(params string[] names) => Vm.SetSelectedItems(names.Select(Tile).ToList());
+
+        public void Delete(string tile, bool permanent = false)
+        {
+            (permanent ? Vm.DeletePermanentlyCommand : Vm.DeleteCommand).Execute(Tile(tile));
+            Assert.True(Sta.PumpUntil(() => !Vm.IsDeleting, Wait), "still deleting");
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(150));
+        }
+
+        public void Dispose()
+        {
+            Vm.PrepareForClose();
+            Library.ShutdownAsync().GetAwaiter().GetResult();
+            Photos.Dispose();
+            Data.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Delete_Asks_ThenRecycles_TheSelection()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Select("a.jpg", "b.jpg");
+
+            f.Delete("a.jpg");
+
+            var question = Assert.Single(f.Questions);
+            Assert.False(question.Permanent);
+            Assert.Equal("Move 2 files to the Recycle Bin?", question.Text);
+            var call = Assert.Single(f.Shell.Calls);
+            Assert.True(call.Recycle);
+            Assert.Equal([f.PathOf("a.jpg"), f.PathOf("b.jpg")], call.Paths.Order());
+            Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName is "a.jpg" or "b.jpg"), Wait));
+            Assert.Contains(f.Tiles, t => t.FileName == "c.jpg");
+            Assert.Empty(f.Summaries);
+        });
+    }
+
+    [Fact]
+    public void OneFile_IsNamedInTheQuestion()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+
+            f.Delete("a.jpg");
+            f.Delete("b.jpg", permanent: true);
+
+            Assert.Equal("Move “a.jpg” to the Recycle Bin?", f.Questions[0].Text);
+            Assert.Equal("Permanently delete “b.jpg”? This can't be undone.", f.Questions[1].Text);
+        });
+    }
+
+    [Fact]
+    public void ACancelledQuestion_DeletesNothing_AndKeepsNoTick()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Answer = new DeleteAnswer(Go: false, NeverAsk: true);
+
+            f.Delete("a.jpg");
+
+            Assert.Empty(f.Shell.Calls);
+            Assert.True(File.Exists(f.PathOf("a.jpg")));
+            Assert.True(f.Store.Current.AskBeforeDeleting); // Cancel never saves the tick
+            Assert.True(f.Vm.AskBeforeDeleting);
+        });
+    }
+
+    [Fact]
+    public void NeverAskAgain_IsKept_WhenConfirmed_AndTheSettingBringsTheQuestionBack()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var raised = new List<string?>();
+            f.Vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+            f.Answer = new DeleteAnswer(Go: true, NeverAsk: true);
+
+            f.Delete("a.jpg");
+            Assert.False(f.Store.Current.AskBeforeDeleting);
+            Assert.False(f.Vm.AskBeforeDeleting);
+            Assert.Contains(nameof(MainViewModel.AskBeforeDeleting), raised); // the ☰ menu's box follows
+
+            f.Delete("b.jpg");
+            Assert.Single(f.Questions); // not asked the second time
+            Assert.False(File.Exists(f.PathOf("b.jpg")));
+
+            f.Vm.AskBeforeDeleting = true; // the ☰ menu's "Ask before deleting"
+            Assert.True(f.Store.Current.AskBeforeDeleting);
+            f.Delete("c.jpg");
+            Assert.Equal(2, f.Questions.Count);
+        });
+    }
+
+    [Fact]
+    public void APermanentDelete_AlwaysAsks_EvenWithTheQuestionOff_AndIgnoresTheTick()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Vm.AskBeforeDeleting = false;
+            f.Answer = new DeleteAnswer(Go: true, NeverAsk: true);
+
+            f.Delete("a.jpg", permanent: true);
+
+            var question = Assert.Single(f.Questions);
+            Assert.True(question.Permanent);
+            Assert.False(Assert.Single(f.Shell.Calls).Recycle);
+            f.Vm.AskBeforeDeleting = true;
+            f.Delete("b.jpg", permanent: true);
+            Assert.True(f.Store.Current.AskBeforeDeleting); // a permanent delete's answer never turns the question off
+        });
+    }
+
+    [Fact]
+    public void TheDeleted_LeaveTheGridAtOnce_TheRestStay_WithASummary()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Shell.Busy.Add(f.PathOf("b.jpg"));
+            f.Shell.Kept.Add(f.PathOf("c.jpg"));
+            f.Select("a.jpg", "b.jpg", "c.jpg");
+
+            f.Delete("a.jpg");
+
+            Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "a.jpg"), Wait));
+            Assert.Contains(f.Tiles, t => t.FileName == "b.jpg");
+            Assert.Contains(f.Tiles, t => t.FileName == "c.jpg");
+            Assert.Equal(
+                "Deleted 1 of 3 files.\n\nNot deleted:\n• 1 — in use by another program\n• 1 — kept: you chose not to delete it for good",
+                Assert.Single(f.Summaries));
+        });
+    }
+
+    [Fact]
+    public void TagsAndNotes_Stay()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.SaveAnnotation(f.PathOf("a.jpg"), ["beach"], "a note");
+
+            f.Delete("a.jpg");
+
+            Assert.False(File.Exists(f.PathOf("a.jpg")));
+            Assert.Equal(["beach"], f.Library.GetAnnotation(f.PathOf("a.jpg")).Tags); // restored from the bin, it has them
+        });
+    }
+
+    [Fact]
+    public void AFileShownTwice_IsDeletedOnce_AndBothRowsGo()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture(nested: true); // Trips is a folder of the library itself, inside Photos
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Count(t => t.FileName == "t.jpg") == 2, Wait));
+            f.Vm.SetSelectedItems(f.Tiles.Where(t => t.FileName == "t.jpg").ToList());
+
+            f.Delete("t.jpg");
+
+            Assert.Equal("Move “t.jpg” to the Recycle Bin?", Assert.Single(f.Questions).Text);
+            Assert.Equal([f.PathOf("t.jpg")], Assert.Single(f.Shell.Calls).Paths);
+            Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "t.jpg"), Wait));
+            Assert.DoesNotContain(f.Library.GetUnion(), r => r.Item.FileName == "t.jpg");
+        });
+    }
+
+    [Fact]
+    public void AfterADelete_AnUnwatchedFolderIsReindexed()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var root = f.Tile("a.jpg").Item.RootId;
+            f.Indexed.Clear();
+
+            f.Delete("a.jpg");
+
+            Assert.True(Sta.PumpUntil(() => f.Indexed.Contains(root), Wait)); // as after a move: its next run is now
+        });
+    }
+
+    [Fact]
+    public void WhileDeleting_DeleteAndMoveAreUnavailable()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            using var hold = new ManualResetEventSlim();
+            f.Shell.Hold = hold;
+            var a = f.Tile("a.jpg");
+            var b = f.Tile("b.jpg");
+
+            f.Vm.DeleteCommand.Execute(a);
+            Assert.True(Sta.PumpUntil(() => f.Vm.IsDeleting, Wait));
+
+            Assert.False(f.Vm.DeleteCommand.CanExecute(b));
+            Assert.False(f.Vm.DeletePermanentlyCommand.CanExecute(b));
+            Assert.False(f.Vm.MoveToCommand.CanExecute(b));
+            Assert.Equal("Deleting “a.jpg”…", f.Vm.MoveText);
+            hold.Set();
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsDeleting, Wait));
+            Assert.True(f.Vm.DeleteCommand.CanExecute(b));
+            Assert.Equal("", f.Vm.MoveText);
+        });
+    }
+
+    [Fact]
+    public void AViewWithoutTheAppsDeleter_DeletesNothing()
+    {
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var photos = new TempDir();
+            var a = photos.Combine("a.jpg");
+            TestImages.Write(a, 16, 12);
+            var library = new LibraryService(data.Path);
+            library.IndexRoot(library.AddRoot(photos.Path, "Photos"));
+            var summaries = new List<string>();
+            var vm = new MainViewModel(library, new ThumbnailService(library))
+            {
+                ConfirmDelete = _ => new DeleteAnswer(true, false),
+                ShowDeleteSummary = summaries.Add,
+            };
+            try
+            {
+                Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView && vm.ItemsView?.Cast<object>().OfType<TileVm>().Any() == true, Wait));
+                Assert.Same(FileDeleter.Refusing, vm.Deleter); // until the app gives it Windows' (X10)
+
+                vm.DeleteCommand.Execute(vm.ItemsView!.Cast<object>().OfType<TileVm>().Single());
+                Assert.True(Sta.PumpUntil(() => summaries.Count > 0, Wait));
+
+                Assert.True(File.Exists(a));
+                Assert.Contains("couldn't be deleted", summaries[0]);
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(DeleteOutcome.InUse, "in use by another program")]
+    [InlineData(DeleteOutcome.AccessDenied, "Windows didn't allow it")]
+    [InlineData(DeleteOutcome.Kept, "kept: you chose not to delete it for good")]
+    [InlineData(DeleteOutcome.TooLong, "its path is too long")]
+    [InlineData(DeleteOutcome.Stopped, "not reached: Aperture stopped the delete")]
+    [InlineData(DeleteOutcome.NameReadAsAnother, "Windows reads its name as another file's, so it wasn't touched")]
+    [InlineData(DeleteOutcome.NotDeleted, "couldn't be deleted")]
+    public void EachReason_IsSaid(DeleteOutcome outcome, string reason)
+    {
+        var summary = MainViewModel.DeleteSummary([new FileDelete(@"C:\a.jpg", DeleteOutcome.Deleted), new FileDelete(@"C:\b.jpg", outcome)]);
+
+        Assert.Equal($"Deleted 1 of 2 files.\n\nNot deleted:\n• 1 — {reason}", summary);
+        Assert.Null(MainViewModel.DeleteSummary([new FileDelete(@"C:\a.jpg", DeleteOutcome.Deleted)]));
+    }
+}
