@@ -121,6 +121,31 @@ public class RealPlayerTests
     }
 
     [MediaFact]
+    public void Repeating_AtTheEnd_PlaysAgainFromTheStart()
+    {
+        // 0.9.3 item 10 on the real player (test-plan review m2: the MediaElement's quirks live at its end).
+        WithPlayer((player, host, clip, pump) =>
+        {
+            var playback = new VideoPlayback(PlaybackPrefsStore.InMemory(), () => player);
+            playback.ToggleLoop();
+            playback.Show(clip);
+            Assert.True(pump(() => playback.IsReady), "the sample clip didn't open");
+            playback.Toggle();
+            playback.Seek(playback.DurationSeconds - 0.3);
+
+            Assert.True(pump(() =>
+            {
+                playback.Tick();
+                return player.Position < TimeSpan.FromSeconds(1) && playback.PositionSeconds < 1;
+            }), "it didn't start over");
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(800));
+            Assert.True(playback.IsPlaying);
+            Assert.True(player.Position > TimeSpan.FromSeconds(0.4), $"it didn't play on from the start: {player.Position}");
+            playback.Leave();
+        });
+    }
+
+    [MediaFact]
     public void AfterTheEnd_ASeekHoldsThere_AndPlaysOnFromThere()
     {
         // 0.9.2 V10 + V12 through VideoPlayback, as quick view drives it (review round 1, F1: pausing the player as it

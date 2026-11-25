@@ -88,6 +88,42 @@ public class VideoLoopTests
     }
 
     [Fact]
+    public void AnEndAfterAPause_DoesntPlay()
+    {
+        // Paused in its last half second, the end it had reached is told after: repeat plays only a playing video.
+        var playback = Playing(looping: true);
+        var player = _players[^1];
+        player.PlayTo(82.8);
+        playback.Toggle();
+        player.Calls.Clear();
+
+        player.RaiseEnded();
+
+        Assert.DoesNotContain("play", player.Calls);
+        Assert.DoesNotContain("rewind", player.Calls);
+        Assert.False(playback.IsPlaying);
+    }
+
+    [Fact]
+    public void ASeekToTheEndWhilePlaying_PlaysAgain_AndThenGoesOnFromWhereItIs()
+    {
+        var playback = Playing(looping: true);
+        var player = _players[^1];
+        playback.Seek(83);
+        player.RaiseEnded();
+        Assert.True(playback.IsPlaying);
+        player.PlayTo(5);
+        playback.Tick();
+        player.Calls.Clear();
+
+        playback.Toggle(); // pause at 5 s
+        playback.Toggle(); // play on
+
+        Assert.Equal(["pause", "play"], player.Calls); // from 5 s: the end the seek reached isn't kept (no rewind)
+        Assert.Equal(5, playback.PositionSeconds);
+    }
+
+    [Fact]
     public void AnEndFromAVideoLeft_DoesNothing()
     {
         var playback = Playing(looping: true);

@@ -1199,11 +1199,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ShowInExplorer(path);
     }
 
-    private void OpenFolderLocation(FolderNodeVm? node)
+    // Whether it's there is read off the UI thread: a folder on a share gone away can take a while to say (test-plan
+    // review nit 4). Gone: nothing, as for a file.
+    private async void OpenFolderLocation(FolderNodeVm? node)
     {
-        if (node is null || string.IsNullOrEmpty(node.FullPath) || !Directory.Exists(node.FullPath))
-            return; // gone: nothing, as for a file
-        ShowInExplorer(node.FullPath);
+        if (node is null || string.IsNullOrEmpty(node.FullPath))
+            return;
+        var path = node.FullPath;
+        if (await Task.Run(() => Directory.Exists(path)) && !_closing)
+            ShowInExplorer(path);
     }
 
     // --- Sync status pill ----------------------------------------------------

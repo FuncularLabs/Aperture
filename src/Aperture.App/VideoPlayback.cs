@@ -373,6 +373,7 @@ public sealed class VideoPlayback : ObservableObject
             // held at the end (it would start over under the pointer), nor for an end reached paused (a seek there).
             player.Rewind();
             player.Play();
+            _atEnd = false; // a seek to the end set it: the next play mustn't start over again
             _position = 0;
             RaiseTimeline();
             return;

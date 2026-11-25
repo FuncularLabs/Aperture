@@ -107,12 +107,15 @@ public static class FolderLabels
         if (string.Equals(name, "iCloudDrive", StringComparison.OrdinalIgnoreCase)
             || string.Equals(name, "iCloud Drive", StringComparison.OrdinalIgnoreCase))
             return "iCloud Drive";
-        // Two names too plain to take anywhere: Box Drive's folder in the profile, Google Drive's "My Drive" at its drive's root.
+        // Names too plain to take anywhere: Box Drive's folder in the profile; Google Drive's "My Drive" and "Shared drives"
+        // at its drive's root (G:).
         var parent = Path.GetDirectoryName(folder);
         if (string.Equals(name, "Box", StringComparison.OrdinalIgnoreCase)
             && parent is not null && context.UserProfile is { } profile && Same(parent, profile))
             return "Box";
-        if (string.Equals(name, "My Drive", StringComparison.OrdinalIgnoreCase) && parent is not null && IsRoot(Trim(parent)))
+        if ((string.Equals(name, "My Drive", StringComparison.OrdinalIgnoreCase)
+             || string.Equals(name, "Shared drives", StringComparison.OrdinalIgnoreCase))
+            && parent is not null && IsRoot(Trim(parent)))
             return "Google Drive";
         return null;
     }

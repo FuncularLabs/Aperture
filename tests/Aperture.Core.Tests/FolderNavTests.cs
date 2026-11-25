@@ -104,7 +104,9 @@ public class FolderNavTests
             top.IsExpanded = true;
 
             f.Vm.OpenFolderLocationCommand.Execute(top);
+            Assert.True(Sta.PumpUntil(() => f.Shown.Count == 1, Wait));
             f.Vm.OpenFolderLocationCommand.Execute(top.Children.Single());
+            Assert.True(Sta.PumpUntil(() => f.Shown.Count == 2, Wait));
 
             Assert.Equal([f.Disk.Combine("A", "Pictures"), f.Disk.Combine("A", "Pictures", "Trips")], f.Shown);
         });
@@ -123,8 +125,11 @@ public class FolderNavTests
 
             f.Vm.OpenFolderLocationCommand.Execute(trips);
             f.Vm.OpenFolderLocationCommand.Execute(null);
+            f.Vm.OpenFolderLocationCommand.Execute(top); // there: shown, after the two that weren't
+            Assert.True(Sta.PumpUntil(() => f.Shown.Count > 0, Wait));
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));
 
-            Assert.Empty(f.Shown);
+            Assert.Equal([top.FullPath], f.Shown);
         });
     }
 

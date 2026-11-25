@@ -17,6 +17,13 @@ public class LocalDateTests
     private static readonly TimeZoneInfo Central = TimeZoneInfo.CreateCustomTimeZone("Test UTC-6", TimeSpan.FromHours(-6), "Test UTC-6", "Test UTC-6");
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.CreateCustomTimeZone("Test UTC+9", TimeSpan.FromHours(9), "Test UTC+9", "Test UTC+9");
 
+    // An offset no PC is set to (test-plan review m3): a test that reads the PC's own zone instead fails here too, not only
+    // on CI (which is in UTC).
+    private static readonly TimeZoneInfo Odd = TimeZoneInfo.CreateCustomTimeZone("Test UTC-6:17", new TimeSpan(-6, -17, 0), "Test UTC-6:17", "Test UTC-6:17");
+
+    // A zone with daylight saving that isn't this PC's (Central): Western Europe, +1 in winter and +2 in summer.
+    private static readonly TimeZoneInfo Europe = TimeZoneInfo.FindSystemTimeZoneById("W. Europe Standard Time");
+
     private static long _ids;
 
     // An item with no taken date, whose file time is the local wall-clock time given in the zone given.
@@ -142,8 +149,8 @@ public class LocalDateTests
     [Fact]
     public void TheCaptionAndTheSort_ReadOneClock()
     {
-        using var _ = LocalClock.Use(Central);
-        var item = FileTimed("screen.png", On14(20, 44), Central).Item;
+        using var _ = LocalClock.Use(Odd);
+        var item = FileTimed("screen.png", On14(20, 44), Odd).Item;
 
         // What's shown ({date}, {mtime}) is the date sorted by, in the zone in force: not the PC's own.
         Assert.Equal("2026-11-14 20.44", CaptionFormatter.Format("{date:yyyy-MM-dd HH.mm}", item, ""));
@@ -154,6 +161,51 @@ public class LocalDateTests
         var photo = Taken("photo.jpg", On14(19, 57)).Item;
         Assert.Equal(On14(19, 57), photo.BestDate);
         Assert.Equal("2026-11-14 19.57", CaptionFormatter.Format("{date:yyyy-MM-dd HH.mm}", photo, ""));
+    }
+
+    [Fact]
+    public void DaylightSaving_EachFileByItsOwnDatesOffset()
+    {
+        using var _ = LocalClock.Use(Europe);
+        // 10:00 UTC is 12:00 in July (+2) and 11:00 in November (+1): a fixed offset gets one of them wrong.
+        var july = Row("july.png", new DateTime(2026, 7, 14, 10, 0, 0, DateTimeKind.Utc), null).Item;
+        var november = Row("november.png", new DateTime(2026, 11, 14, 10, 0, 0, DateTimeKind.Utc), null).Item;
+
+        Assert.Equal(new DateTime(2026, 7, 14, 12, 0, 0), july.ShownDate);
+        Assert.Equal(new DateTime(2026, 11, 14, 11, 0, 0), november.ShownDate);
+        Assert.Equal("2026-07-14 12.00", CaptionFormatter.Format("{date:yyyy-MM-dd HH.mm}", july, ""));
+    }
+
+    [Fact]
+    public void TheHourTheClocksGoBack_SortsByTheTimeShown()
+    {
+        using var _ = LocalClock.Use(Europe);
+        // 25 October 2026, 03:00 summer time goes back to 02:00: 00:30 UTC shows 02:30, and 01:10 UTC (later) shows 02:10.
+        // The grid sorts by what it shows, so the later file sorts below (the plan's decision, test-plan review m3).
+        var rows = new List<LibraryRow>
+        {
+            Row("later.png", new DateTime(2026, 10, 25, 1, 10, 0, DateTimeKind.Utc), null),
+            Row("earlier.png", new DateTime(2026, 10, 25, 0, 30, 0, DateTimeKind.Utc), null),
+        };
+
+        LibrarySorter.Sort(rows, NewestFirst);
+
+        Assert.Equal(["earlier.png", "later.png"], rows.Select(r => r.Item.FileName));
+        Assert.Equal(["2026-10-25 02.30", "2026-10-25 02.10"], Captions(rows));
+    }
+
+    [Fact]
+    public void TheDateShown_IsWorkedOutOnce()
+    {
+        // The sort reads it n log n times: it's worked out the first time, and kept (test-plan review m4).
+        MediaItem item;
+        using (LocalClock.Use(Central))
+        {
+            item = FileTimed("screen.png", On14(20, 44), Central).Item;
+            Assert.Equal(On14(20, 44), item.ShownDate);
+        }
+        using (LocalClock.Use(Tokyo))
+            Assert.Equal(On14(20, 44), item.BestDate); // not worked out again in another zone
     }
 
     [Fact]

@@ -44,6 +44,22 @@ public sealed class MediaItem
     /// </summary>
     public DateTime BestDate => ShownDate;
 
-    /// <summary>The date shown for it: the EXIF taken date if present (wall-clock), else the file's time in local time.</summary>
-    public DateTime ShownDate => TakenUtc ?? LocalClock.FromUtc(MTimeUtc);
+    // The date shown, in ticks, once read: -1 until then. A long is read and written whole, so the grid's build thread
+    // and the UI thread never see half of one; both work it out alike (the times it's made from are init-only).
+    private long _shownTicks = -1;
+
+    /// <summary>
+    /// The date shown for it: the EXIF taken date if present (wall-clock), else the file's time in local time. Worked out
+    /// once (the sort reads it many times; test-plan review m4).
+    /// </summary>
+    public DateTime ShownDate
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _shownTicks);
+            if (ticks < 0)
+                Interlocked.Exchange(ref _shownTicks, ticks = (TakenUtc ?? LocalClock.FromUtc(MTimeUtc)).Ticks);
+            return new DateTime(ticks);
+        }
+    }
 }
