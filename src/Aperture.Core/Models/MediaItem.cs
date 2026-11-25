@@ -8,7 +8,7 @@ namespace Aperture.Core.Models;
 /// <see cref="MTimeUtc"/> is the file's last-write time in UTC.
 /// <see cref="TakenUtc"/> is the EXIF DateTimeOriginal as wall-clock time (EXIF
 /// carries no timezone), or null when absent. For sorting/grouping prefer
-/// <see cref="BestDate"/>, which falls back to mtime.
+/// <see cref="BestDate"/>, which falls back to mtime in local time.
 /// </remarks>
 public sealed class MediaItem
 {
@@ -38,6 +38,12 @@ public sealed class MediaItem
 
     public bool IsVideo => Kind == MediaKind.Video;
 
-    /// <summary>The date to group and sort by: EXIF taken date if present, else file mtime.</summary>
-    public DateTime BestDate => TakenUtc ?? MTimeUtc;
+    /// <summary>
+    /// The date to group and sort by: <see cref="ShownDate"/>, so the order and the sections follow what the captions say
+    /// (0.9.3 item 1: read as UTC, an item without a taken date sorted as many hours away as the PC is from UTC).
+    /// </summary>
+    public DateTime BestDate => ShownDate;
+
+    /// <summary>The date shown for it: the EXIF taken date if present (wall-clock), else the file's time in local time.</summary>
+    public DateTime ShownDate => TakenUtc ?? LocalClock.FromUtc(MTimeUtc);
 }

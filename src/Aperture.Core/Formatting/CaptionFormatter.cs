@@ -80,8 +80,8 @@ public static class CaptionFormatter
             "w" => item.Width?.ToString() ?? "",
             "h" => item.Height?.ToString() ?? "",
             "dim" => item is { Width: { } w, Height: { } h } ? $"{w}×{h}" : "",
-            "date" => FormatDate(item.TakenUtc ?? item.MTimeUtc.ToLocalTime(), fmt),
-            "mtime" => FormatDate(item.MTimeUtc.ToLocalTime(), fmt),
+            "date" => FormatDate(item.ShownDate, fmt),
+            "mtime" => FormatDate(LocalClock.FromUtc(item.MTimeUtc), fmt),
             "exif.date" or "taken" => item.TakenUtc is { } t ? FormatDate(t, fmt) : "",
             _ => "",
         };

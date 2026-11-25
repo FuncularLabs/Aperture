@@ -28,8 +28,10 @@ public sealed class ItemStore(ApertureDatabase database)
         Kind = (MediaKind)r.Kind,
     };
 
-    // Default view order: EXIF-taken date (falling back to mtime) desc, then alias, then file name.
-    private static long SortKey(ItemRow r) => r.TakenTicks ?? r.MtimeTicks;
+    // Default view order: the date shown (EXIF-taken, else mtime in local time: MediaItem.ShownDate) desc, then alias, then
+    // file name.
+    private static long SortKey(ItemRow r) =>
+        r.TakenTicks ?? LocalClock.FromUtc(new DateTime(r.MtimeTicks, DateTimeKind.Utc)).Ticks;
 
     /// <summary>
     /// Maps rel_path -> existing row for one root, for incremental diffing. Kept as a raw, four-column

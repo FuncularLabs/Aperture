@@ -102,8 +102,8 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
 
     public string SizeText => FormatBytes(Item.SizeBytes);
 
-    // EXIF taken date is wall-clock (unspecified); mtime is UTC → show local.
-    private DateTime DisplayDate => Item.TakenUtc ?? Item.MTimeUtc.ToLocalTime();
+    // EXIF taken date is wall-clock (unspecified); mtime is UTC → show local (the date the grid sorts by).
+    private DateTime DisplayDate => Item.ShownDate;
 
     private async void BeginLoad()
     {
