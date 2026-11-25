@@ -1,0 +1,166 @@
+using System.Text.Json;
+using Aperture.Core.Library;
+
+namespace Aperture.Core.Settings;
+
+/// <summary>A folder Move to… has moved files into: how often, and when last (UTC ticks).</summary>
+public sealed record MoveDestinationUse(string Path, int Uses, long LastUsedTicks);
+
+/// <summary>
+/// Preferences that belong to the user, not to a library (0.9.3): whether Delete asks before sending files to the Recycle
+/// Bin (item 3), and Move to's recent folders (item 2).
+/// </summary>
+public sealed record AppPrefs(bool AskBeforeDeleting, IReadOnlyList<MoveDestinationUse> MoveDestinations)
+{
+    /// <summary>Asks before deleting; no recent folders.</summary>
+    public static AppPrefs Default { get; } = new(true, []);
+}
+
+/// <summary>
+/// Keeps <see cref="AppPrefs"/> beside the library list, app-wide: one store per process holds the current preferences, and
+/// every library's view reads and writes them through it (a switch makes a new view, not a new store). Read leniently, as
+/// <see cref="PlaybackPrefsStore"/> is: a missing or corrupt file is the default; one bad entry is dropped and the rest
+/// kept. Saved whole, through a file beside it; a save that fails keeps the session's value and leaves the file as it was.
+/// </summary>
+public sealed class AppPrefsStore
+{
+    /// <summary>The file's name.</summary>
+    public const string FileName = "preferences.json";
+
+    private readonly object _gate = new();
+    private AppPrefs? _current;
+
+    /// <summary>A store kept in <paramref name="path"/>.</summary>
+    public AppPrefsStore(string path) => FilePath = path;
+
+    private AppPrefsStore() => _current = AppPrefs.Default; // in memory
+
+    /// <summary>The file it's kept in; <c>null</c> for one kept in memory.</summary>
+    public string? FilePath { get; }
+
+    /// <summary>A store that keeps what it's given in memory only (a view without the app's: tests).</summary>
+    public static AppPrefsStore InMemory() => new();
+
+    /// <summary>Where the app keeps it: beside the library list, or in the one library <c>APERTURE_DATA_DIR</c> pins.</summary>
+    public static string PathFor(string? pinnedDataDir, string librariesDir) =>
+        Path.Combine(pinnedDataDir ?? librariesDir, FileName);
+
+    /// <summary>The preferences now: read from the file the first time, then as changed.</summary>
+    public AppPrefs Current
+    {
+        get
+        {
+            lock (_gate)
+                return _current ??= Load();
+        }
+    }
+
+    /// <summary>Changes the preferences and saves them at once.</summary>
+    public void Update(Func<AppPrefs, AppPrefs> change)
+    {
+        lock (_gate)
+        {
+            _current = change(_current ?? Load());
+            Save(_current);
+        }
+    }
+
+    private AppPrefs Load()
+    {
+        if (FilePath is null)
+            return AppPrefs.Default;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(FilePath));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return AppPrefs.Default;
+            var ask = AppPrefs.Default.AskBeforeDeleting;
+            IReadOnlyList<MoveDestinationUse> destinations = [];
+            foreach (var property in doc.RootElement.EnumerateObject())
+            {
+                // One value at a time, any case: what's there and of the right kind is kept, the rest is the default.
+                if (string.Equals(property.Name, "askBeforeDeleting", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        ask = property.Value.GetBoolean();
+                }
+                else if (string.Equals(property.Name, "moveDestinations", StringComparison.OrdinalIgnoreCase)
+                         && property.Value.ValueKind == JsonValueKind.Array)
+                {
+                    destinations = Destinations(property.Value);
+                }
+            }
+            return new AppPrefs(ask, destinations);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+                                   or ArgumentException or NotSupportedException)
+        {
+            return AppPrefs.Default; // missing, unreadable or not JSON
+        }
+    }
+
+    // Each entry that's sound, merged as the history merges them (case twins one folder), the newest kept; a path that
+    // isn't fully qualified would be read against whatever folder the process is in, so it's dropped.
+    private static IReadOnlyList<MoveDestinationUse> Destinations(JsonElement array)
+    {
+        var entries = new List<MoveDestinationUse>();
+        foreach (var entry in array.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+                continue;
+            string? path = null;
+            int? uses = null;
+            long? last = null;
+            foreach (var p in entry.EnumerateObject())
+            {
+                if (string.Equals(p.Name, "path", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                    path = p.Value.GetString();
+                else if (string.Equals(p.Name, "uses", StringComparison.OrdinalIgnoreCase)
+                         && p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var u))
+                    uses = u;
+                else if (string.Equals(p.Name, "lastUsed", StringComparison.OrdinalIgnoreCase)
+                         && p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt64(out var t))
+                    last = t;
+            }
+            if (string.IsNullOrWhiteSpace(path) || uses is not > 0 || last is not >= 0 || !IsFullyQualified(path))
+                continue;
+            entries.Add(new MoveDestinationUse(path, uses.Value, last.Value));
+        }
+        return MoveHistory.Tidy(entries);
+    }
+
+    private static bool IsFullyQualified(string path)
+    {
+        try
+        {
+            return Path.IsPathFullyQualified(path);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private void Save(AppPrefs prefs)
+    {
+        if (FilePath is null)
+            return;
+        var tmp = FilePath + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            File.WriteAllText(tmp, JsonSerializer.Serialize(new
+            {
+                askBeforeDeleting = prefs.AskBeforeDeleting,
+                moveDestinations = prefs.MoveDestinations.Select(d => new { path = d.Path, uses = d.Uses, lastUsed = d.LastUsedTicks }),
+            }));
+            File.Move(tmp, FilePath, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A read-only or locked file, a folder that can't be made: the session keeps its value; the file stays.
+            try { File.Delete(tmp); }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+        }
+    }
+}

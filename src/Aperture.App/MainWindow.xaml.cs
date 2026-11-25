@@ -1151,6 +1151,54 @@ public partial class MainWindow : Window
             return;
         }
         ItemsList.ContextMenu.DataContext = tile;
+        // A menu opened from the keyboard (Shift+F10, the menu key) reports no pointer: Shift there isn't a request for
+        // the permanent delete (test-plan review m5).
+        PrepareTileMenu(tile, ModifiersNow(), fromKeyboard: e.CursorLeft < 0 || e.CursorTop < 0);
+    }
+
+    /// <summary>
+    /// Makes the tile menu's items that depend on the moment it opens (0.9.3 items 2–3): Move to — a leaf that picks with
+    /// no history, else a submenu of recent folders then Choose a folder…; and Delete permanently…, shown only for a
+    /// right-click with Shift held.
+    /// </summary>
+    internal void PrepareTileMenu(TileVm tile, ModifierKeys modifiers, bool fromKeyboard)
+    {
+        if (ViewModel is not { } vm)
+            return;
+        MoveToItem.Items.Clear();
+        var choices = vm.MoveChoices(tile);
+        if (choices.Count == 0)
+        {
+            MoveToItem.Header = "Move to…";
+            MoveToItem.Command = vm.MoveToCommand;
+            MoveToItem.CommandParameter = tile;
+        }
+        else
+        {
+            MoveToItem.Header = "Move to";
+            MoveToItem.Command = null; // a submenu's header opens it
+            MoveToItem.CommandParameter = null;
+            foreach (var choice in choices)
+            {
+                MoveToItem.Items.Add(new System.Windows.Controls.MenuItem
+                {
+                    Header = choice.Label.Replace("_", "__"), // a menu header's _ marks an access key
+                    ToolTip = choice.Path,
+                    Command = vm.MoveToFolderCommand,
+                    CommandParameter = new MoveToChoice(tile, choice.Path),
+                });
+            }
+            MoveToItem.Items.Add(new System.Windows.Controls.Separator());
+            MoveToItem.Items.Add(new System.Windows.Controls.MenuItem
+            {
+                Header = "Choose a folder…",
+                Command = vm.MoveToCommand,
+                CommandParameter = tile,
+            });
+        }
+        DeletePermanentlyItem.Visibility = modifiers.HasFlag(ModifierKeys.Shift) && !fromKeyboard
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     /// <summary>Lets go of the tile once the menu has closed, so it doesn't outlive a library switch.</summary>

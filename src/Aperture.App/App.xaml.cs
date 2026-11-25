@@ -17,6 +17,10 @@ public partial class App : Application
     // When APERTURE_DATA_DIR pins a single data dir, _catalog is null and _pinnedLibrary is owned here.
     private CatalogService? _catalog;
     private CatalogBarViewModel? _catalogBar;
+
+    // The user's app-wide preferences (0.9.3: Move to's recent folders, Delete's question): one store for the process,
+    // given to every library's view model, so a switch reads and writes the same history.
+    private AppPrefsStore _prefs = AppPrefsStore.InMemory();
     private LibraryService? _pinnedLibrary;
     private MainViewModel? _viewModel;
     private MainWindow? _window;
@@ -112,6 +116,8 @@ public partial class App : Application
             library = _pinnedLibrary;
         }
 
+        _prefs = new AppPrefsStore(AppPrefsStore.PathFor(
+            string.IsNullOrWhiteSpace(overrideDir) ? null : overrideDir, AperturePaths.LibrariesDir));
         _viewModel = BuildViewModel(library);
         _window = new MainWindow { DataContext = _viewModel };
         // Quick view's sound for videos, app-wide: beside the library list, or in the one library a pinned folder is.
@@ -135,6 +141,7 @@ public partial class App : Application
         {
             // Move to… names another library that indexes the folder chosen (0.9.2 M2); none when one is pinned.
             OtherLibraries = () => _catalog?.OtherLibraryFolders() ?? [],
+            Prefs = _prefs,
         };
 
     // Gives up the window as soon as this copy starts closing (or has failed to start), before the settings save and

@@ -1,0 +1,279 @@
+using System.Windows.Threading;
+using Aperture.App.Services;
+using Aperture.App.ViewModels;
+using Aperture.Core.Library;
+using Aperture.Core.Settings;
+using Aperture.Core.Tests.Support;
+
+namespace Aperture.Core.Tests;
+
+/// <summary>
+/// Move to's recent folders on the grid (0.9.3 item 2; Paul: "Keep an easy, obvious way to drop back to the plain Windows
+/// folder picker. The first move, when there's no history yet, goes straight to the picker"). A real view model on a real
+/// library of real files; the picker, the question and the summary are its seams, the history an in-memory store.
+/// </summary>
+public class MoveRecentTests
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+
+    private sealed class Fixture : IDisposable
+    {
+        public TempDir Data { get; } = new();
+        public TempDir Photos { get; } = new();
+        public TempDir Outside { get; } = new();
+        public LibraryService Library { get; }
+        public AppPrefsStore Store { get; }
+        public MainViewModel Vm { get; }
+        public string? Chosen { get; set; }
+        public int Picked { get; private set; }
+        public bool Yes { get; set; } = true;
+        public List<string> Questions { get; } = [];
+        public List<string> Summaries { get; } = [];
+
+        public Fixture(AppPrefsStore? store = null)
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            foreach (var name in new[] { "a.jpg", "b.jpg" })
+                TestImages.Write(Photos.Combine("Photos", name), 32, 24);
+            TestImages.Write(Photos.Combine("Photos", "Trips", "t.jpg"), 32, 24);
+            Library = new LibraryService(Data.Path);
+            Library.IndexRoot(Library.AddRoot(Photos.Combine("Photos"), "Photos"));
+            Store = store ?? AppPrefsStore.InMemory();
+            Vm = NewVm(Library, Store);
+            Assert.True(Sta.PumpUntil(() => Vm.LoadedItemCount is not null && !Vm.IsLoadingView && Tiles.Count >= 2, Wait));
+        }
+
+        public MainViewModel NewVm(LibraryService library, AppPrefsStore store) => new(library, new ThumbnailService(library))
+        {
+            Prefs = store,
+            PickMoveDestination = _ =>
+            {
+                Picked++;
+                return Chosen;
+            },
+            ConfirmMove = question =>
+            {
+                Questions.Add(question);
+                return Yes;
+            },
+            ShowMoveSummary = Summaries.Add,
+        };
+
+        public string Trips => Photos.Combine("Photos", "Trips");
+
+        public List<TileVm> Tiles => Vm.ItemsView?.Cast<object>().OfType<TileVm>().ToList() ?? [];
+
+        public TileVm Tile(string name) => Tiles.First(t => t.FileName == name && Path.GetDirectoryName(t.FullPath) == Photos.Combine("Photos"));
+
+        public void Remember(params string[] folders)
+        {
+            var now = DateTime.UtcNow.Ticks;
+            foreach (var folder in folders)
+                Store.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, folder, now++) });
+        }
+
+        public IReadOnlyList<string> History => [.. Store.Current.MoveDestinations.Select(d => d.Path)];
+
+        public void PickAndMove(string? folder, string tile)
+        {
+            Chosen = folder;
+            Vm.MoveToCommand.Execute(Tile(tile));
+            Assert.True(Sta.PumpUntil(() => !Vm.IsMoving, Wait), "still moving");
+        }
+
+        public void MoveToRecent(string folder, string tile)
+        {
+            Vm.MoveToFolderCommand.Execute(new MoveToChoice(Tile(tile), folder));
+            Assert.True(Sta.PumpUntil(() => !Vm.IsMoving, Wait), "still moving");
+        }
+
+        public void Dispose()
+        {
+            Vm.PrepareForClose();
+            Library.ShutdownAsync().GetAwaiter().GetResult();
+            Outside.Dispose();
+            Photos.Dispose();
+            Data.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WithNoHistory_MoveToPicksAtOnce()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            Assert.Empty(f.Vm.MoveChoices(f.Tile("a.jpg")));
+
+            f.PickAndMove(f.Trips, "a.jpg");
+
+            Assert.Equal(1, f.Picked);
+            Assert.True(File.Exists(Path.Combine(f.Trips, "a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void AMoveThatMovedAFile_IsRemembered_AppWide()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+
+            f.PickAndMove(f.Trips, "a.jpg");
+
+            Assert.Equal([f.Trips], f.History);
+            var choice = Assert.Single(f.Vm.MoveChoices(f.Tile("b.jpg")));
+            Assert.Equal((f.Trips, "Trips"), (choice.Path, choice.Label));
+            // Another library's view on the app's one store (a switch): the same history.
+            using var otherData = new TempDir();
+            using var other = new LibraryService(otherData.Path);
+            var vm2 = f.NewVm(other, f.Store);
+            try
+            {
+                Assert.Equal([f.Trips], vm2.Prefs.Current.MoveDestinations.Select(d => d.Path));
+            }
+            finally
+            {
+                vm2.PrepareForClose();
+                other.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+
+    [Fact]
+    public void AMoveThatMovedNothing_OrWasCancelled_RemembersNothing()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+
+            f.PickAndMove(null, "a.jpg"); // the picker cancelled
+            f.PickAndMove(f.Photos.Combine("Photos"), "a.jpg"); // already there: nothing moved
+            f.Yes = false;
+            f.PickAndMove(f.Outside.Path, "a.jpg"); // the question answered No
+
+            Assert.Empty(f.History);
+            Assert.Single(f.Questions);
+        });
+    }
+
+    [Fact]
+    public void ARecentFolder_MovesThere_AskingAsAPickedOneWould()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Remember(f.Outside.Path);
+
+            f.MoveToRecent(f.Outside.Path, "a.jpg");
+
+            Assert.Equal(0, f.Picked);
+            Assert.Contains("isn't in any of your libraries", Assert.Single(f.Questions)); // 0.9.2 M2's question
+            Assert.True(File.Exists(Path.Combine(f.Outside.Path, "a.jpg")));
+            Assert.Equal(2, f.Store.Current.MoveDestinations.Single().Uses);
+        });
+    }
+
+    [Fact]
+    public void ARecentFolderGone_IsSaidAndDropped_BeforeAnyQuestion()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var gone = f.Outside.Combine("Gone");
+            f.Remember(f.Trips, gone);
+
+            f.MoveToRecent(gone, "a.jpg");
+
+            Assert.Empty(f.Questions);
+            Assert.Equal("Nothing was moved: the folder “Gone” isn't there any more.", Assert.Single(f.Summaries));
+            Assert.Equal([f.Trips], f.History);
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void AFolderGoneDuringTheMove_IsDropped()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var going = f.Outside.Combine("Going");
+            Directory.CreateDirectory(going);
+            f.Remember(going);
+            f.Library.MovingFile = _ => Directory.Delete(going);
+
+            f.MoveToRecent(going, "a.jpg");
+
+            Assert.Empty(f.History);
+            Assert.Contains("isn't there any more", Assert.Single(f.Summaries));
+        });
+    }
+
+    [Fact]
+    public void AMoveFinishingDuringASwitch_IsRemembered()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var ui = Dispatcher.CurrentDispatcher;
+            f.Library.MovingFile = _ => ui.Invoke(f.Vm.PrepareForClose); // the switch begins as the file moves
+
+            f.PickAndMove(f.Trips, "a.jpg");
+
+            Assert.True(File.Exists(Path.Combine(f.Trips, "a.jpg")));
+            Assert.Equal([f.Trips], f.History);
+        });
+    }
+
+    [Fact]
+    public void TheFolderTheFilesAreIn_IsntOffered()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Remember(f.Photos.Combine("Photos"), f.Trips);
+
+            Assert.Equal([f.Trips], f.Vm.MoveChoices(f.Tile("a.jpg")).Select(c => c.Path));
+        });
+    }
+
+    [Fact]
+    public void TwoRecentFoldersOfOneName_AreToldApart()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var a = f.Outside.Combine("A", "Pictures");
+            var dropbox = f.Outside.Combine("Dropbox", "Pictures");
+            f.Remember(a, dropbox, f.Trips);
+
+            var labels = f.Vm.MoveChoices(f.Tile("a.jpg")).ToDictionary(c => c.Path, c => c.Label);
+
+            Assert.Equal("Pictures (A)", labels[a]);
+            Assert.Equal("Pictures (Dropbox)", labels[dropbox]);
+            Assert.Equal("Trips", labels[f.Trips]);
+        });
+    }
+
+    [Fact]
+    public void AViewWithoutTheAppsStore_WritesNoFile()
+    {
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var library = new LibraryService(data.Path);
+            var vm = new MainViewModel(library, new ThumbnailService(library));
+            try
+            {
+                Assert.Null(vm.Prefs.FilePath); // in memory until the app gives it the file's store
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+}

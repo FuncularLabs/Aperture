@@ -1,0 +1,142 @@
+using Aperture.Core.Settings;
+using Aperture.Core.Tests.Support;
+
+namespace Aperture.Core.Tests;
+
+/// <summary>
+/// The app-wide preferences beside the library list (0.9.3 items 2 and 3): Move to's recent folders and whether Delete
+/// asks first. Read leniently, as <see cref="PlaybackPrefsStore"/> is: what's there and sound is kept, the rest is the
+/// default. One store per process holds the current preferences (every library's view reads and writes it).
+/// </summary>
+public class AppPrefsStoreTests
+{
+    private static readonly long T = new DateTime(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc).Ticks;
+
+    private static AppPrefs Load(string json)
+    {
+        using var dir = new TempDir();
+        var path = dir.Combine(AppPrefsStore.FileName);
+        File.WriteAllText(path, json);
+        return new AppPrefsStore(path).Current;
+    }
+
+    [Fact]
+    public void TheDefault_AsksBeforeDeleting_AndHasNoHistory()
+    {
+        Assert.True(AppPrefs.Default.AskBeforeDeleting);
+        Assert.Empty(AppPrefs.Default.MoveDestinations);
+    }
+
+    [Fact]
+    public void RoundTrips()
+    {
+        using var dir = new TempDir();
+        var path = dir.Combine(AppPrefsStore.FileName);
+        var prefs = new AppPrefs(false, [new MoveDestinationUse(@"C:\Trips", 3, T), new MoveDestinationUse(@"\\nas\photos\In", 1, T - 5)]);
+
+        new AppPrefsStore(path).Update(_ => prefs);
+
+        var read = new AppPrefsStore(path).Current;
+        Assert.False(read.AskBeforeDeleting);
+        Assert.Equal(prefs.MoveDestinations, read.MoveDestinations);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{\"askBeforeDeleting\": \"no\", \"moveDestinations\": {}}")]
+    public void MissingOrCorrupt_IsTheDefault(string json)
+    {
+        var read = Load(json);
+        Assert.True(read.AskBeforeDeleting);
+        Assert.Empty(read.MoveDestinations);
+        using var dir = new TempDir();
+        Assert.Equal(AppPrefs.Default.AskBeforeDeleting, new AppPrefsStore(dir.Combine("none", AppPrefsStore.FileName)).Current.AskBeforeDeleting);
+    }
+
+    [Fact]
+    public void OneBadEntry_DropsOnlyIt()
+    {
+        var read = Load($$"""
+            {"AskBeforeDeleting": false, "moveDestinations": [
+              {"path": "C:\\Good", "uses": 2, "lastUsed": {{T}}},
+              {"path": 7, "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\NoUses", "lastUsed": {{T}}},
+              {"path": "C:\\ZeroUses", "uses": 0, "lastUsed": {{T}}},
+              {"path": "C:\\NoTime", "uses": 1},
+              "C:\\NotAnObject",
+              {"path": "", "uses": 1, "lastUsed": {{T}}},
+              {"path": "C:\\Also good", "uses": 1, "lastUsed": {{T - 1}}}
+            ]}
+            """);
+
+        Assert.False(read.AskBeforeDeleting); // any case
+        Assert.Equal([@"C:\Good", @"C:\Also good"], read.MoveDestinations.Select(d => d.Path));
+    }
+
+    [Theory]
+    [InlineData("Photos")]
+    [InlineData("C:Photos")]
+    [InlineData(@"\Photos")]
+    [InlineData(@"..\Photos")]
+    public void ARelativePath_IsDropped(string path)
+    {
+        var json = "{\"moveDestinations\": [{\"path\": " + System.Text.Json.JsonSerializer.Serialize(path) + $", \"uses\": 1, \"lastUsed\": {T}}}]}}";
+        Assert.Empty(Load(json).MoveDestinations);
+    }
+
+    [Fact]
+    public void MoreThanTwentyOnDisk_KeepsTheNewest_AndCaseTwinsMerge()
+    {
+        var entries = Enumerable.Range(1, 25).Select(i => $"{{\"path\": \"C:\\\\F{i}\", \"uses\": 1, \"lastUsed\": {T + i}}}")
+            .Append($"{{\"path\": \"c:\\\\f25\", \"uses\": 4, \"lastUsed\": {T}}}");
+
+        var read = Load("{\"moveDestinations\": [" + string.Join(",", entries) + "]}");
+
+        Assert.Equal(20, read.MoveDestinations.Count);
+        Assert.DoesNotContain(read.MoveDestinations, d => d.Path is @"C:\F1" or @"C:\F5");
+        var f25 = Assert.Single(read.MoveDestinations, d => string.Equals(d.Path, @"C:\F25", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal((5, T + 25), (f25.Uses, f25.LastUsedTicks)); // its uses summed, its latest use kept
+    }
+
+    [Fact]
+    public void ASaveThatFails_KeepsTheSessionsValue_AndTheFileAsItWas()
+    {
+        using var dir = new TempDir();
+        var path = dir.Combine(AppPrefsStore.FileName);
+        File.WriteAllText(path, "{\"askBeforeDeleting\": true}");
+        var store = new AppPrefsStore(path);
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            store.Update(p => p with { AskBeforeDeleting = false });
+
+            Assert.False(store.Current.AskBeforeDeleting); // the session has it
+            Assert.Equal("{\"askBeforeDeleting\": true}", File.ReadAllText(path));
+            Assert.False(File.Exists(path + ".tmp"));
+        }
+        finally
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public void InMemory_WritesNoFile_AndKeepsWhatItIsGiven()
+    {
+        var store = AppPrefsStore.InMemory();
+        store.Update(p => p with { AskBeforeDeleting = false });
+
+        Assert.Null(store.FilePath);
+        Assert.False(store.Current.AskBeforeDeleting);
+    }
+
+    [Fact]
+    public void PathFor_IsBesideTheLibraryList_OrInThePinnedLibrary()
+    {
+        Assert.Equal(Path.Combine(@"C:\L", AppPrefsStore.FileName), AppPrefsStore.PathFor(null, @"C:\L"));
+        Assert.Equal(Path.Combine(@"D:\Pinned", AppPrefsStore.FileName), AppPrefsStore.PathFor(@"D:\Pinned", @"C:\L"));
+    }
+}

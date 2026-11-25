@@ -15,6 +15,7 @@ using Aperture.Core.Formatting;
 using Aperture.Core.Indexing;
 using Aperture.Core.Library;
 using Aperture.Core.Models;
+using Aperture.Core.Settings;
 using Aperture.Core.Startup;
 
 namespace Aperture.App.ViewModels;
@@ -156,6 +157,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CopyFileCommand = new RelayCommand<TileVm>(t => PutFileOnClipboard(t, cut: false));
         CutFileCommand = new RelayCommand<TileVm>(t => PutFileOnClipboard(t, cut: true));
         MoveToCommand = new RelayCommand<TileVm>(t => _ = MoveToAsync(t), _ => !IsMoving);
+        MoveToFolderCommand = new RelayCommand<MoveToChoice>(c => _ = MoveToAsync(c?.Tile, c?.Path ?? ""), _ => !IsMoving);
         CopyShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: false));
         CutShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: true));
         OpenContainingFolderCommand = new RelayCommand<TileVm>(OpenContainingFolder);
@@ -1132,6 +1134,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>The grid's Move to… (0.9.2 M1): the same files as Cut; unavailable while a move runs.</summary>
     public ICommand MoveToCommand { get; }
 
+    /// <summary>Move to a recent folder (0.9.3 item 2): as if it had been picked; unavailable while a move runs.</summary>
+    public ICommand MoveToFolderCommand { get; }
+
+    public ICommand DeleteCommand { get; } = new RelayCommand<TileVm>(_ => { });
+    public ICommand DeletePermanentlyCommand { get; } = new RelayCommand<TileVm>(_ => { });
+
+    /// <summary>
+    /// The user's app-wide preferences (0.9.3: Move to's recent folders, Delete's question). App gives every library's view
+    /// the one store it owns; until then (tests) it's in memory.
+    /// </summary>
+    internal AppPrefsStore Prefs { get; init; } = AppPrefsStore.InMemory();
+
+    /// <summary>
+    /// Move to's recent folders for the files the menu acts on (0.9.3 item 2), named as the folder list names them (two of
+    /// one name told apart: item 6); the folder every file is already in isn't offered. Read from the history alone: no
+    /// disk is touched (a share gone away can't hold the menu).
+    /// </summary>
+    public IReadOnlyList<MoveChoice> MoveChoices(TileVm tile)
+    {
+        var folders = ActionTargets(tile, onDisk: false).Select(t => Path.GetDirectoryName(t.FullPath) ?? "")
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var paths = MoveHistory.Choices(Prefs.Current.MoveDestinations, folders.Count == 1 ? folders[0] : null);
+        var names = paths.Select(p => NameOf(p)).ToList();
+        var labels = FolderLabels.Disambiguate([.. names.Zip(paths)], FolderContext.Current);
+        return [.. paths.Select((p, i) => new MoveChoice(p, labels[i].Length == 0 ? names[i] : $"{names[i]} ({labels[i]})"))];
+    }
+
     /// <summary>Quick view's and the preview's Copy and Cut: the item shown alone, whatever else is selected (0.9.2 X1).</summary>
     public ICommand CopyShownFileCommand { get; }
 
@@ -1715,7 +1744,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// the move off the UI thread (tracked by the library), the tags shown again, what wasn't moved, and a re-index of
     /// each affected folder that isn't watched or paused.
     /// </summary>
-    private async Task MoveToAsync(TileVm? tile)
+    private async Task MoveToAsync(TileVm? tile, string? recent = null)
     {
         if (_closing || IsMoving)
             return;
@@ -1724,7 +1753,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var targets = ActionTargets(tile, onDisk: false);
         if (targets.Count == 0)
             return;
-        var picked = PickMoveDestination(FolderShown());
+        // A recent folder (0.9.3 item 2), or one picked: with no history, Move to… picks at once.
+        var picked = recent ?? PickMoveDestination(FolderShown());
         if (string.IsNullOrWhiteSpace(picked) || _closing)
             return;
         if (FileMoves.NameReadAsAnother(picked) is { } odd)
@@ -1738,6 +1768,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsMoving = true;
         try
         {
+            if (recent is not null && !await Task.Run(() => Directory.Exists(recent)))
+            {
+                // Gone since it was used (R4): said before any question, read off the UI thread; it leaves the history.
+                ForgetDestination(recent);
+                if (!_closing)
+                    ShowMoveSummary($"Nothing was moved: the folder “{NameOf(recent)}” isn't there any more.");
+                return;
+            }
+            if (_closing)
+                return;
             var roots = Roots.Select(r => r.Model).ToList();
             var at = MoveDestination.Classify(picked, roots, null);
             if (at.Kind != MoveDestinationKind.ThisLibrary)
@@ -1753,6 +1793,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             MoveText = $"Moving {Files(targets.Count)} to “{NameOf(at.FolderPath)}”…";
             var moves = await _library.MoveFilesAsync(
                 [.. targets.Select(t => new MoveRequest(t.FullPath, t.Item.RootId, t.Item.RelPath))], at.FolderPath, at.RootId);
+            // The history first: a move that finishes as the library is switched or Aperture closes is remembered too (R2).
+            RememberDestination(at.FolderPath, moves);
             if (_closing)
                 return;
 
@@ -1781,6 +1823,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             IsMoving = false;
         }
     }
+
+    // Move to's history after a move (0.9.3 item 2): a folder that took a file is remembered; one every file found gone is
+    // forgotten; a move that moved nothing for any other reason changes nothing.
+    private void RememberDestination(string folder, IReadOnlyList<FileMove> moves)
+    {
+        if (moves.Any(m => m.Outcome is MoveOutcome.Moved or MoveOutcome.MovedTagsBehind))
+            Prefs.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, folder, DateTime.UtcNow.Ticks) });
+        else if (moves.Count > 0 && moves.All(m => m.Outcome == MoveOutcome.DestinationGone))
+            ForgetDestination(folder);
+    }
+
+    private void ForgetDestination(string folder) =>
+        Prefs.Update(p => p with { MoveDestinations = MoveHistory.Drop(p.MoveDestinations, folder) });
 
     // --- Keyboard navigation (headers + visible tiles) ----------------------
 

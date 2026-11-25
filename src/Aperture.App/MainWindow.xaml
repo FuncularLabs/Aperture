@@ -1099,12 +1099,23 @@
                                   CommandParameter="{Binding}">
                             <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE8C6;" /></MenuItem.Icon>
                         </MenuItem>
-                        <!-- 0.9.2 M1: the same files as Cut, moved into a folder chosen next. -->
-                        <MenuItem Header="Move to…"
+                        <!-- 0.9.2 M1: the same files as Cut, moved into a folder chosen next. 0.9.3 item 2: with a history,
+                             a submenu of recent folders and Choose a folder… (PrepareTileMenu makes it as the menu opens). -->
+                        <MenuItem x:Name="MoveToItem" Header="Move to…"
                                   Command="{Binding Data.MoveToCommand, Source={StaticResource Vm}}"
                                   CommandParameter="{Binding}">
                             <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE8DE;" /></MenuItem.Icon>
                         </MenuItem>
+                        <Separator />
+                        <!-- 0.9.3 item 3: to the Recycle Bin; Delete permanently… shows on a right-click with Shift held. -->
+                        <MenuItem x:Name="DeleteItem" Header="Delete"
+                                  Command="{Binding Data.DeleteCommand, Source={StaticResource Vm}}"
+                                  CommandParameter="{Binding}">
+                            <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE74D;" /></MenuItem.Icon>
+                        </MenuItem>
+                        <MenuItem x:Name="DeletePermanentlyItem" Header="Delete permanently…" Visibility="Collapsed"
+                                  Command="{Binding Data.DeletePermanentlyCommand, Source={StaticResource Vm}}"
+                                  CommandParameter="{Binding}" />
                     </ContextMenu>
                 </ListBox.ContextMenu>
                 <ListBox.InputBindings>
