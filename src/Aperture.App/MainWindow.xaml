@@ -4,7 +4,7 @@
         xmlns:vwp="clr-namespace:WpfToolkit.Controls;assembly=VirtualizingWrapPanel"
         xmlns:vm="clr-namespace:Aperture.App.ViewModels"
         xmlns:mvvm="clr-namespace:Aperture.App.Mvvm"
-        Height="820" Width="1280"
+        Height="820" Width="1280" MinWidth="560" MinHeight="420"
         Icon="Assets/aperture.ico"
         Background="#F5F6F8"
         AllowDrop="True" DragOver="OnWindowDragOver" Drop="OnWindowDrop"
@@ -318,15 +318,37 @@
         <!-- Toolbar -->
         <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
                 BorderThickness="0,0,0,1" KeyboardNavigation.TabNavigation="None">
-            <DockPanel Margin="12,10">
-                <!-- Settings (right) -->
-                <ToggleButton x:Name="SettingsToggle" DockPanel.Dock="Right" Content="☰"
-                              FontSize="16" Padding="12,4" Style="{StaticResource ToolToggle}" Margin="6,0,0,0"
-                              IsTabStop="False"
-                              ToolTip="Menu" />
+            <!-- 0.9.3 item 4: the actions wrap onto more lines when the window is narrow (no control is cut off), and the
+                 search box is a pill until it's wanted when space is tight (MainWindow.LayOutToolbar). -->
+            <Grid x:Name="Toolbar" Margin="12,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-                <!-- Search (right, left of settings) -->
-                <Border x:Name="SearchBorder" DockPanel.Dock="Right" Width="320" Height="30" Background="#F3F4F7"
+                <!-- Search and settings (right) -->
+                <StackPanel x:Name="ToolbarRight" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top"
+                            Margin="6,2,0,2">
+                    <Button x:Name="SearchPill" Width="45" Height="30" Margin="0,0,6,0" Click="OnSearchPillClick"
+                            Visibility="Collapsed" Cursor="Hand" IsTabStop="False"
+                            ToolTip="Search (/ or Ctrl+F)">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="b" Background="#F3F4F7" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                        CornerRadius="15">
+                                    <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                                               Foreground="{StaticResource Muted}" HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                <Border x:Name="SearchBorder" Width="320" Height="30" Background="#F3F4F7"
                         BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6"
                         Margin="0,0,6,0" VerticalAlignment="Center">
                     <Grid>
@@ -354,9 +376,14 @@
                                 IsTabStop="False" Cursor="Hand" />
                     </Grid>
                 </Border>
+                    <ToggleButton x:Name="SettingsToggle" Content="☰"
+                                  FontSize="16" Padding="12,4" Style="{StaticResource ToolToggle}"
+                                  IsTabStop="False" VerticalAlignment="Center"
+                                  ToolTip="Menu" />
+                </StackPanel>
 
                 <!-- Tag quick-picks, shown while the search box is focused -->
-                <Popup DockPanel.Dock="Right" PlacementTarget="{Binding ElementName=SearchBorder}" Placement="Bottom"
+                <Popup x:Name="QuickPicksPopup" PlacementTarget="{Binding ElementName=SearchBorder}" Placement="Bottom"
                        IsOpen="{Binding QuickPicksOpen, Mode=OneWay}" StaysOpen="True" AllowsTransparency="True">
                     <Border x:Name="QuickPickPanel" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
                             BorderThickness="1" CornerRadius="8" Padding="12" Width="320" Margin="0,4,8,8" SnapsToDevicePixels="True">
@@ -516,35 +543,44 @@
                     </Border>
                 </Popup>
 
-                <!-- Actions (left) -->
-                <StackPanel Orientation="Horizontal">
-                    <Image Source="Assets/mascot.png" Width="30" Height="30" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <TextBlock Text="Aperture" FontWeight="Bold" FontSize="17" Foreground="{StaticResource Ink}"
-                               VerticalAlignment="Center" Margin="0,0,14,0" />
-                    <Button Content="＋  Add Folder" Style="{StaticResource ToolButton}" Command="{Binding AddRootCommand}" />
-                    <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,2" />
-                    <Button Content="－" Style="{StaticResource ToolButton}" Click="OnZoomOutClick"
-                            ToolTip="Zoom out (Ctrl+-)" MinWidth="36" />
-                    <Button Content="＋" Style="{StaticResource ToolButton}" Click="OnZoomInClick"
-                            ToolTip="Zoom in (Ctrl++)" MinWidth="36" />
-                    <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,2" />
-                    <TextBlock Text="Sort" Foreground="{StaticResource Muted}" VerticalAlignment="Center"
-                               Margin="0,0,6,0" FontSize="12" />
-                    <ComboBox ItemsSource="{Binding SortLabels}" SelectedItem="{Binding SortPreset, Mode=TwoWay}"
-                              Width="120" VerticalAlignment="Center" VerticalContentAlignment="Center" Height="30"
-                              IsTabStop="False" />
-                    <Rectangle Width="1" Fill="{StaticResource Line}" Margin="8,2,6,2" />
-                    <TextBlock Text="Show" Foreground="{StaticResource Muted}" VerticalAlignment="Center"
-                               Margin="0,0,6,0" FontSize="12" />
-                    <CheckBox Content="Pictures" IsChecked="{Binding ShowImages}" VerticalAlignment="Center" Margin="0,0,8,0"
-                              IsTabStop="False" />
-                    <CheckBox Content="Videos" IsChecked="{Binding ShowVideos}" VerticalAlignment="Center"
-                              IsTabStop="False" />
-                    <Button Content="{Binding PreviewLabel}" Style="{StaticResource ToolButton}" Margin="10,0,0,0"
+                <!-- Actions (left): whole groups, each a label with its control, so a line never starts with a lone label. -->
+                <WrapPanel x:Name="ToolbarActions" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Margin="0,2,14,2">
+                        <Image Source="Assets/mascot.png" Width="30" Height="30" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBlock Text="Aperture" FontWeight="Bold" FontSize="17" Foreground="{StaticResource Ink}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button Content="＋  Add Folder" Style="{StaticResource ToolButton}" Command="{Binding AddRootCommand}"
+                            Margin="0,2,0,2" />
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                        <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,2" />
+                        <Button Content="－" Style="{StaticResource ToolButton}" Click="OnZoomOutClick"
+                                ToolTip="Zoom out (Ctrl+-)" MinWidth="36" />
+                        <Button Content="＋" Style="{StaticResource ToolButton}" Click="OnZoomInClick"
+                                ToolTip="Zoom in (Ctrl++)" MinWidth="36" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                        <Rectangle Width="1" Fill="{StaticResource Line}" Margin="6,2" />
+                        <TextBlock Text="Sort" Foreground="{StaticResource Muted}" VerticalAlignment="Center"
+                                   Margin="0,0,6,0" FontSize="12" />
+                        <ComboBox ItemsSource="{Binding SortLabels}" SelectedItem="{Binding SortPreset, Mode=TwoWay}"
+                                  Width="120" VerticalAlignment="Center" VerticalContentAlignment="Center" Height="30"
+                                  IsTabStop="False" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                        <Rectangle Width="1" Fill="{StaticResource Line}" Margin="8,2,6,2" />
+                        <TextBlock Text="Show" Foreground="{StaticResource Muted}" VerticalAlignment="Center"
+                                   Margin="0,0,6,0" FontSize="12" />
+                        <CheckBox Content="Pictures" IsChecked="{Binding ShowImages}" VerticalAlignment="Center" Margin="0,0,8,0"
+                                  IsTabStop="False" />
+                        <CheckBox Content="Videos" IsChecked="{Binding ShowVideos}" VerticalAlignment="Center"
+                                  IsTabStop="False" />
+                    </StackPanel>
+                    <Button Content="{Binding PreviewLabel}" Style="{StaticResource ToolButton}" Margin="10,2,0,2"
                             Command="{Binding CyclePreviewCommand}"
                             ToolTip="Preview / inspector pane — click to cycle: right → bottom → off" />
-                    <!-- sync status pill -->
-                    <Border Background="#EEF1F6" CornerRadius="11" Padding="10,4" Margin="12,0,0,0"
+                    <!-- sync status pill: at most so wide, cut with an ellipsis (it names a folder: any length) -->
+                    <Border Background="#EEF1F6" CornerRadius="11" Padding="10,4" Margin="12,2,0,2" MaxWidth="280"
                             VerticalAlignment="Center">
                         <Border.Style>
                             <Style TargetType="Border">
@@ -556,10 +592,11 @@
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <TextBlock Text="{Binding SyncStatus}" Foreground="{StaticResource Muted}" FontSize="11" />
+                        <TextBlock Text="{Binding SyncStatus}" Foreground="{StaticResource Muted}" FontSize="11"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding SyncStatus}" />
                     </Border>
-                </StackPanel>
-            </DockPanel>
+                </WrapPanel>
+            </Grid>
         </Border>
 
         <!-- Status bar. While anything is indexed, a bar across the whole window along its top edge (0.9.1 batch, item 4),

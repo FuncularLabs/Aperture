@@ -226,6 +226,40 @@ public class DeleteFilesTests
     }
 
     [Fact]
+    public void ABusyLibrary_StillDropsTheTiles()
+    {
+        // X5: the library too busy to drop the rows (another writer holds it), the files are gone all the same: the grid
+        // drops them from the outcomes, not from a re-read that would bring them back.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(300);
+            using var held = f.Library.Database.OpenMetadata();
+            using (var begin = held.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE;";
+                begin.ExecuteNonQuery();
+            }
+            try
+            {
+                f.Delete("a.jpg");
+
+                Assert.False(File.Exists(f.PathOf("a.jpg")));
+                Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "a.jpg"), Wait));
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500)); // any re-read the delete asked for has landed
+                Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
+                Assert.Empty(f.Summaries);
+            }
+            finally
+            {
+                using var rollback = held.CreateCommand();
+                rollback.CommandText = "ROLLBACK;";
+                rollback.ExecuteNonQuery();
+            }
+        });
+    }
+
+    [Fact]
     public void TagsAndNotes_Stay()
     {
         Sta.Run(() =>

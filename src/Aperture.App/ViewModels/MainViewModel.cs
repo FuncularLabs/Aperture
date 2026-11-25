@@ -1252,7 +1252,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string SyncStatus
     {
         get => _syncStatus;
-        private set => SetProperty(ref _syncStatus, value);
+        internal set => SetProperty(ref _syncStatus, value); // internal: tests set a long one (0.9.3 item 4)
     }
 
     private void UpdateSyncStatus()

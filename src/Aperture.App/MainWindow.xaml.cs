@@ -30,6 +30,10 @@ public partial class MainWindow : Window
         // resized, its first layout included. GroupingWidth reads the grid's scroll viewer, whose width changes only with
         // the grid's (and is laid out by then), never its viewport: the scrollbar coming or going leaves it as it was.
         ItemsList.SizeChanged += (_, _) => ViewModel?.SetGridWidth(GroupingWidth());
+        // The toolbar's pill or box (0.9.3 item 4): its width, the actions' lines, the search's text.
+        Toolbar.SizeChanged += (_, _) => LayOutToolbar();
+        ToolbarActions.SizeChanged += (_, _) => LayOutToolbar();
+        SearchBox.TextChanged += (_, _) => LayOutToolbar();
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
@@ -300,10 +304,8 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
-            if (e.Key == Key.F)
+            if (e.Key == Key.F && SearchKey(e.Key, modifiers))
             {
-                SearchBox.Focus();
-                SearchBox.SelectAll();
                 e.Handled = true;
                 return;
             }
@@ -334,10 +336,8 @@ public partial class MainWindow : Window
 
         // "/" focuses search (unless already typing).
         if (e.Key == Key.Oem2 && modifiers == ModifierKeys.None
-            && focused is not System.Windows.Controls.TextBox)
+            && focused is not System.Windows.Controls.TextBox && SearchKey(e.Key, modifiers))
         {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
             e.Handled = true;
             return;
         }
@@ -511,6 +511,83 @@ public partial class MainWindow : Window
         if (e.NewFocus is DependencyObject d && IsDescendantOf(d, QuickPickPanel))
             return;
         ViewModel?.CloseQuickPicks();
+        SearchBlurred();
+    }
+
+    // --- The toolbar (0.9.3 item 4): the actions wrap (a WrapPanel); the search is a pill exactly when it's empty, not
+    // wanted, and the bar is tight — tight meaning the actions on one line and the full box wouldn't fit beside each
+    // other. Checked on every change of the bar's width, the actions' height (a long sync status wraps them), and the
+    // search's text and focus. ---
+
+    private const double FullSearchWidth = 320, NarrowestSearch = 120;
+    private bool _searchWanted; // opened (the pill, Ctrl+F, /) and not left since
+
+    /// <summary>
+    /// "/" and Ctrl+F (the window's key handler; tests): the search, expanded before it's focused (a collapsed box can't
+    /// take focus), its text selected. False for any other key.
+    /// </summary>
+    internal bool SearchKey(Key key, ModifierKeys modifiers)
+    {
+        if (!(key == Key.F && modifiers == ModifierKeys.Control) && !(key == Key.Oem2 && modifiers == ModifierKeys.None))
+            return false;
+        ExpandSearch();
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+        return true;
+    }
+
+    private void OnSearchPillClick(object sender, RoutedEventArgs e)
+    {
+        ExpandSearch();
+        SearchBox.Focus();
+    }
+
+    // The box, laid out at its width before anything is focused or opened against it (the quick-picks: T3).
+    private void ExpandSearch()
+    {
+        _searchWanted = true;
+        LayOutToolbar();
+        Toolbar.UpdateLayout();
+    }
+
+    /// <summary>The search lost focus (its handler; tests): left empty on a tight bar, it's a pill again.</summary>
+    internal void SearchBlurred()
+    {
+        _searchWanted = false;
+        LayOutToolbar();
+    }
+
+    /// <summary>Pill or box, and the box's width: the state rule (T2). Runs on the toolbar's own changes.</summary>
+    internal void LayOutToolbar()
+    {
+        if (Toolbar is null || ToolbarActions is null)
+            return;
+        var available = Toolbar.ActualWidth;
+        if (available <= 0)
+            return;
+        double oneLine = 0, widest = 0;
+        foreach (UIElement child in ToolbarActions.Children)
+        {
+            if (child.Visibility == Visibility.Collapsed)
+                continue;
+            var width = child.DesiredSize.Width;
+            oneLine += width;
+            widest = Math.Max(widest, width);
+        }
+        var menu = SettingsToggle.DesiredSize.Width + ToolbarRight.Margin.Left + ToolbarRight.Margin.Right + SearchBorder.Margin.Right;
+        var tight = oneLine + menu + FullSearchWidth > available;
+        var hasText = !string.IsNullOrEmpty(SearchBox.Text);
+        var pill = tight && !hasText && !_searchWanted && !SearchBox.IsKeyboardFocusWithin;
+        SearchPill.Visibility = pill ? Visibility.Visible : Visibility.Collapsed;
+        SearchBorder.Visibility = pill ? Visibility.Collapsed : Visibility.Visible;
+        // Never wider than leaves the widest action group a line of its own (at the window's minimum width, with text).
+        SearchBorder.Width = Math.Clamp(available - widest - menu, NarrowestSearch, FullSearchWidth);
+        if (ViewModel?.QuickPicksOpen == true)
+        {
+            // The picks follow the box when it moves or changes width (a popup doesn't by itself).
+            QuickPicksPopup.HorizontalOffset += 1;
+            QuickPicksPopup.HorizontalOffset -= 1;
+        }
     }
 
     private void OnSearchKeyDown(object sender, KeyEventArgs e)
