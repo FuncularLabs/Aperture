@@ -82,6 +82,16 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
         private set => SetProperty(ref _thumbnail, value);
     }
 
+    private string? _nameLine;
+
+    /// <summary>
+    /// The line above the caption (0.9.3 item 5): the file's name when it says more than a date-time stamp and this tile's
+    /// caption doesn't show it already (a {name} token, or one in a fallback chain that reached it); "" otherwise. The
+    /// grid gives every tile the line when any has one (TilesShowNames).
+    /// </summary>
+    public string NameLine => _nameLine ??=
+        FileNameStamp.IsJustAStamp(FileName) || Caption.Contains(FileName, StringComparison.OrdinalIgnoreCase) ? "" : FileName;
+
     /// <summary>Caption rendered from the user's tokenized format string.</summary>
     public string Caption => CaptionFormatter.Format(_captionFormat, Item, Row.RootAlias);
 

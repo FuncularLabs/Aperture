@@ -1,0 +1,106 @@
+using System.Windows.Threading;
+using Aperture.App.Services;
+using Aperture.App.ViewModels;
+using Aperture.Core.Library;
+using Aperture.Core.Tests.Support;
+
+namespace Aperture.Core.Tests;
+
+/// <summary>
+/// 0.9.3 item 5, in the grid (Paul: "show the filename in the tile's text label, for example as an extra row above the
+/// current label text. Other tiles' label areas grow to match so the grid stays neat"): a tile's name line, and the
+/// grid's one flag that gives every tile the line when any tile has a name to show.
+/// </summary>
+public class TileNameLineTests
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+
+    private static void WithGrid(string[] names, Action<MainViewModel, List<TileVm>> body, string? format = null)
+    {
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var photos = new TempDir();
+            foreach (var name in names)
+                TestImages.Write(photos.Combine(name), 16, 12);
+            var library = new LibraryService(data.Path);
+            if (format is not null)
+                library.Settings.Update(s => s.CaptionFormat = format);
+            library.IndexRoot(library.AddRoot(photos.Path, "Photos"));
+            var vm = new MainViewModel(library, new ThumbnailService(library));
+            try
+            {
+                List<TileVm> Tiles() => vm.ItemsView?.Cast<object>().OfType<TileVm>().ToList() ?? [];
+                Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView && Tiles().Count == names.Length, Wait));
+                body(vm, Tiles());
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+
+    [Fact]
+    public void ANameMoreThanAStamp_IsItsTilesNameLine_AndEveryTileGetsTheLine()
+    {
+        WithGrid(["2026-11-14 18.36.12.jpg", "beach.jpg"], (vm, tiles) =>
+        {
+            Assert.Equal("beach.jpg", tiles.Single(t => t.FileName == "beach.jpg").NameLine);
+            Assert.Equal("", tiles.Single(t => t.FileName.StartsWith("2026", StringComparison.Ordinal)).NameLine);
+            Assert.True(vm.TilesShowNames); // the stamped tile keeps an empty line, so the rows stay even
+        });
+    }
+
+    [Fact]
+    public void NoNameToShow_NoLine()
+    {
+        WithGrid(["2026-11-14 18.36.12.jpg", "IMG_20261114_183613.jpg"], (vm, tiles) =>
+        {
+            Assert.All(tiles, t => Assert.Equal("", t.NameLine));
+            Assert.False(vm.TilesShowNames);
+        });
+    }
+
+    [Theory]
+    [InlineData("{name} · {date:yyyy}")]
+    [InlineData("{exif.date ?? name} · {alias}")] // a photo with no taken date: the chain reaches its name (review m9)
+    public void ACaptionThatShowsTheName_HasNoNameLine(string format)
+    {
+        WithGrid(["beach.jpg"], (vm, tiles) =>
+        {
+            Assert.Equal("", Assert.Single(tiles).NameLine);
+            Assert.False(vm.TilesShowNames);
+        }, format: format);
+    }
+
+    [Fact]
+    public void ACaptionThatCouldShowTheNameButDoesnt_StillHasTheLine()
+    {
+        // {alias ?? name}: an alias is never empty, so the chain stops before the name; the tile's own caption is what's read.
+        WithGrid(["beach.jpg"], (vm, tiles) =>
+        {
+            Assert.Equal("beach.jpg", Assert.Single(tiles).NameLine);
+            Assert.True(vm.TilesShowNames);
+        }, format: "{alias ?? name}");
+    }
+
+    [Fact]
+    public void TheFlag_FollowsWhatsInView()
+    {
+        WithGrid(["2026-11-14 18.36.12.jpg", "beach.jpg"], (vm, _) =>
+        {
+            Assert.True(vm.TilesShowNames);
+            var raised = new List<string?>();
+            vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+            vm.SearchInput = "2026-11-14"; // only the stamped one matches
+            Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView && vm.ItemsView?.Cast<object>().OfType<TileVm>().Count() == 1, Wait));
+
+            Assert.False(vm.TilesShowNames);
+            Assert.Contains(nameof(MainViewModel.TilesShowNames), raised);
+        });
+    }
+}

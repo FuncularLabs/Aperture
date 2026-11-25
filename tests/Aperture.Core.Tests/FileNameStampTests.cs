@@ -1,0 +1,60 @@
+using Aperture.Core.Formatting;
+
+namespace Aperture.Core.Tests;
+
+/// <summary>
+/// 0.9.3 item 5 (Paul: "when a filename carries more than just a datetime stamp, show the filename in the tile's text
+/// label"). A name says nothing more than the caption's date when all that's left of it, once its extension, its stamp,
+/// its counters and its separators are gone, is a camera's boilerplate.
+/// </summary>
+public class FileNameStampTests
+{
+    [Theory]
+    [InlineData("2026-11-14 18.36.12.jpg")]            // Dropbox's Camera Uploads
+    [InlineData("2026-11-14 18.36.12-1.jpg")]          // …and its second of a name
+    [InlineData("2026-11-14 18.36.12 (2).png")]
+    [InlineData("20261114_183612.jpg")]                // Samsung
+    [InlineData("IMG_20261114_183612.jpg")]            // Android
+    [InlineData("VID_20261114_183612.mp4")]
+    [InlineData("PXL_20261114_183612345.jpg")]         // Pixel
+    [InlineData("PXL_20261114_183612345.MP.jpg")]      // Pixel's motion photo
+    [InlineData("MVIMG_20261114_183612.jpg")]
+    [InlineData("IMG-20261114-WA0001.jpg")]            // WhatsApp
+    [InlineData("Screenshot_20261114-183612.png")]
+    [InlineData("Screenshot 2026-11-14 at 18.36.12.png")] // macOS
+    [InlineData("2026-11-14T18-36-12.jpg")]            // ISO, a T between date and time
+    [InlineData("IMG_0042.JPG")]                       // a camera's counter alone (iPhone)
+    [InlineData("IMG_E0042.JPG")]                      // …its edit
+    [InlineData("DSC_0042.jpg")]
+    [InlineData("DSCN0042.jpg")]
+    [InlineData("DSCF0042~2.jpg")]
+    [InlineData("PANO_20261114_183612.jpg")]
+    [InlineData("2026-11-14.jpg")]
+    [InlineData("PXL_20261114_183612345.NIGHT.jpg")]   // Pixel's modes (test-plan review m9)
+    [InlineData("PXL_20261114_183612345.PORTRAIT.jpg")]
+    [InlineData("IMG_20261114_183612_BURST001_COVER.jpg")]
+    [InlineData("WIN_20261114_18_36_12_Pro.jpg")]      // the Windows Camera app
+    [InlineData("Screenshot 2026-11-14 183612.png")]   // the Snipping Tool
+    [InlineData("IMG_1234 2.HEIC")]                    // an iPhone's second copy
+    [InlineData("img_1234.jpg")]                       // any case
+    [InlineData("Screenshot.png")]                     // a camera's word alone
+    [InlineData("0042.jpg")]                           // digits alone: a counter, a year, a number
+    [InlineData("2019.jpg")]
+    [InlineData("12345678.jpg")]
+    [InlineData(".jpg")]
+    [InlineData("")]
+    public void JustAStamp(string name) => Assert.True(FileNameStamp.IsJustAStamp(name), name);
+
+    [Theory]
+    [InlineData("beach.jpg")]
+    [InlineData("2026-11-14 18.36.12 Beach.jpg")]
+    [InlineData("Screenshot_20261114-183612_Chrome.png")]   // which app: more than the stamp
+    [InlineData("IMG_20261114_183612_Grandma.jpg")]
+    [InlineData("Lunch at Joe's.jpg")]
+    [InlineData("東京.jpg")]                                // not Latin: still a name
+    [InlineData("猫.jpg")]                                  // one letter, but not a stray Latin one
+    [InlineData("Écrit.png")]
+    [InlineData("imgur-ab.jpg")]                            // a boilerplate word inside another isn't boilerplate
+    [InlineData("Vacation 2019 (3).jpg")]
+    public void MoreThanAStamp(string name) => Assert.False(FileNameStamp.IsJustAStamp(name), name);
+}

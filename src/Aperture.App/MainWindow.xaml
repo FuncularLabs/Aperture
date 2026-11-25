@@ -1020,6 +1020,7 @@
                 <ListBox x:Name="ItemsList"
                      ItemsSource="{Binding ItemsView}"
                      mvvm:TileLayout.Size="{Binding TileSize}"
+                     mvvm:TileLayout.ShowsName="{Binding TilesShowNames}"
                      ContextMenuOpening="OnGridContextMenuOpening"
                      SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
                      SelectionMode="Extended"
@@ -1208,6 +1209,13 @@
                                     </Button>
                                 </Grid>
                             </Border>
+                            <!-- 0.9.3 item 5: the file's name when it says more than a stamp; every tile has the line
+                                 when any does (TileLayout.ShowsName, inherited from the grid), empty but as tall. -->
+                            <TextBlock Text="{Binding NameLine}" Foreground="{StaticResource CanvasInk}"
+                                       FontSize="11" TextAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Height="15" Margin="2,4,2,0"
+                                       MaxWidth="{Binding (mvvm:TileLayout.Size), RelativeSource={RelativeSource Self}}"
+                                       Visibility="{Binding (mvvm:TileLayout.ShowsName), RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVis}}" />
                             <TextBlock Text="{Binding Caption}" Foreground="{StaticResource CanvasMuted}"
                                        FontSize="11" TextAlignment="Center" TextTrimming="CharacterEllipsis"
                                        Margin="2,4,2,0"

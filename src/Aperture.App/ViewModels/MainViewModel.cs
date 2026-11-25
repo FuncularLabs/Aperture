@@ -1138,6 +1138,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ICommand CutShownFileCommand { get; }
     public ICommand OpenContainingFolderCommand { get; }
 
+    private bool _tilesShowNames;
+
+    /// <summary>
+    /// A tile in the grid has a name line (0.9.3 item 5): then every tile gets the line, empty where it has none, so the
+    /// rows stay even. The window hands it to the tiles as an inherited value (TileLayout.ShowsName).
+    /// </summary>
+    public bool TilesShowNames
+    {
+        get => _tilesShowNames;
+        private set => SetProperty(ref _tilesShowNames, value);
+    }
+
     /// <summary>A folder's "Open containing folder" in the folder list (0.9.3 item 8): its parent, with it selected.</summary>
     public ICommand OpenFolderLocationCommand { get; }
 
@@ -2632,9 +2644,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         bool ShowImages, bool ShowVideos, Dictionary<long, TileVm> Pool, int TilesPerRow);
 
     // Mode and Groupings: the date grouping chosen, and the section sizes it was chosen from (null without date sections).
+    // ShowsNames: a tile has a name line (read off the UI thread, as the tiles are made).
     private sealed record ViewBuild(
         List<TileVm> MediaTiles, List<IGridItem> Tiles, bool UseSections, Dictionary<long, SectionVm> Sections,
-        BucketMode? Mode, DateGroupings? Groupings);
+        BucketMode? Mode, DateGroupings? Groupings, bool ShowsNames);
 
     /// <summary>Snapshots everything the compute needs — must run on the UI thread.</summary>
     private BuildInputs CaptureBuildInputs() => new(
@@ -2691,7 +2704,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             tiles = media.Select(r => GetOrReuseTile(input.Pool, r, input.Format, Ann(r))).ToList();
         }
 
-        return new ViewBuild(tiles, [.. tiles.Cast<IGridItem>()], useSections, sections, mode, groupings);
+        return new ViewBuild(tiles, [.. tiles.Cast<IGridItem>()], useSections, sections, mode, groupings,
+            tiles.Any(t => t.NameLine.Length > 0));
     }
 
     /// <summary>Identifies the current view (folder or search) for per-location scroll memory.</summary>
@@ -2733,6 +2747,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         _mediaTiles = build.MediaTiles;
         _tiles = build.Tiles;
+        TilesShowNames = build.ShowsNames; // before the tiles are shown: they're laid out with the line or without
 
         // Reuse pool = exactly this view's tiles (a fresh dict, so a compute still running off-thread keeps
         // reading the snapshot it captured). Scoped to the current view — not accumulated across views —

@@ -440,8 +440,36 @@ public class MainWindowTemplateTests
 
             Assert.Empty(offenders);
             Assert.False(HasOwnMenu(tile), "a tile has a menu of its own");
-            Assert.Equal(4, sizeBindings); // the tile, its picture's width and height, its caption: the inherited size
+            Assert.Equal(5, sizeBindings); // the tile, its picture's width and height, its name line and caption: the inherited size
             Assert.Contains(bindings, b => b.Binding.Path?.Path == "Thumbnail" && b.Where.Contains("Background")); // the walk reaches the image brush
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void TheTileTemplate_HasANameLineAboveTheCaption_OnTheGridsInheritedFlag()
+    {
+        // 0.9.3 item 5: the line is the tile's NameLine, shown when the grid's TileLayout.ShowsName says any tile has one
+        // (inherited, as the size is: no binding through the window), with a fixed height, so an empty one takes the room.
+        Sta.Run(() =>
+        {
+            var window = new MainWindow();
+            var grid = (ListBox)window.FindName("ItemsList");
+            var template = (DataTemplate)grid.Resources[new DataTemplateKey(typeof(TileVm))];
+            var tile = (Panel)template.LoadContent();
+            var texts = tile.Children.OfType<TextBlock>().ToList();
+
+            var name = Assert.Single(texts, t => BindingOperations.GetBinding(t, TextBlock.TextProperty)?.Path?.Path == "NameLine");
+            var caption = Assert.Single(texts, t => BindingOperations.GetBinding(t, TextBlock.TextProperty)?.Path?.Path == "Caption");
+            Assert.True(tile.Children.IndexOf(name) < tile.Children.IndexOf(caption));
+            var shown = BindingOperations.GetBinding(name, UIElement.VisibilityProperty)!;
+            Assert.Equal(RelativeSourceMode.Self, shown.RelativeSource?.Mode);
+            Assert.True(shown.Path.PathParameters.Contains(TileLayout.ShowsNameProperty)
+                || shown.Path.Path.Contains("TileLayout.ShowsName", StringComparison.Ordinal), shown.Path.Path);
+            Assert.True(name.Height > 0 && !double.IsNaN(name.Height)); // fixed: an empty line is as tall as a full one
+            Assert.Equal(TextTrimming.CharacterEllipsis, name.TextTrimming);
+            Assert.Equal("TilesShowNames", BindingOperations.GetBinding(grid, TileLayout.ShowsNameProperty)?.Path?.Path);
+            Assert.True(TileLayout.ShowsNameProperty.GetMetadata(typeof(ListBox)) is FrameworkPropertyMetadata { Inherits: true });
             window.Close();
         });
     }
