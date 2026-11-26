@@ -50,6 +50,9 @@ public class FileNameStampTests
     [InlineData("WhatsApp Video 2026-11-14 at 18.36.12.mp4")]
     [InlineData("photo_2026-11-14_18-36-12.jpg")]      // Telegram
     [InlineData("A1.jpg")]                             // a letter beside digits: a counter
+    [InlineData("IMG_0042a.jpg")]                      // …after them too (review round 2, D nit 2)
+    [InlineData("WhatsApp Image 2026-11-14 at 6.36.12 PM.jpeg")] // a 12-hour time (review round 2, R nit 4)
+    [InlineData("Screenshot 2026-11-14 at 6.36.12 AM.png")]
     [InlineData(".jpg")]
     [InlineData("")]
     public void JustAStamp(string name) => Assert.True(FileNameStamp.IsJustAStamp(name), name);
@@ -67,6 +70,7 @@ public class FileNameStampTests
     [InlineData("Vacation 2019 (3).jpg")]
     [InlineData("Portrait.jpg")]                            // a mode's word as a name: with no stamp, it's a name
     [InlineData("Night.jpg")]
+    [InlineData("PM.jpg")]
     [InlineData("Cover.jpg")]
     [InlineData("A.jpg")]                                   // a letter alone is a name (review round 1, D nit 5)
     [InlineData("x.png")]

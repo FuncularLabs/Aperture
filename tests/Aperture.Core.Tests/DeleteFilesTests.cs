@@ -248,7 +248,7 @@ public class DeleteFilesTests
                 f.Vm.RefreshView(); // F5: the rows read again, the row still there
                 Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500));
 
-                Assert.Contains(f.Library.GetUnion(), r => r.Item.FileName == "a.jpg"); // the library still has it…
+                Assert.True(DbRows.Has(f.Library, "a.jpg"));                           // the library still has it…
                 Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");            // …the grid doesn't show it
             }
             finally
@@ -259,7 +259,7 @@ public class DeleteFilesTests
                 held.Dispose();
             }
 
-            Assert.True(Sta.PumpUntil(() => f.Library.GetUnion().All(r => r.Item.FileName != "a.jpg"), Wait), "the row wasn't removed once free");
+            Assert.True(Sta.PumpUntil(() => !DbRows.Has(f.Library, "a.jpg"), Wait), "the row wasn't removed once free");
             f.Vm.RefreshView();
             Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
             Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
@@ -294,7 +294,7 @@ public class DeleteFilesTests
                 rollback.ExecuteNonQuery();
                 held.Dispose();
             }
-            Assert.True(Sta.PumpUntil(() => f.Library.GetUnion().All(r => r.Item.FileName != "a.jpg"), Wait));
+            Assert.True(Sta.PumpUntil(() => !DbRows.Has(f.Library, "a.jpg"), Wait));
             f.Vm.RefreshView(); // a read without it
 
             TestImages.Write(f.PathOf("a.jpg"), 32, 24); // restored
@@ -302,6 +302,104 @@ public class DeleteFilesTests
             f.Vm.RefreshView();
 
             Assert.True(Sta.PumpUntil(() => f.Tiles.Any(t => t.FileName == "a.jpg"), Wait), "the restored file stays hidden");
+        });
+    }
+
+    // Another writer holds the library (an index run's write) until disposed.
+    private static IDisposable HoldTheLibrary(LibraryService library)
+    {
+        var held = library.Database.OpenMetadata();
+        using var begin = held.CreateCommand();
+        begin.CommandText = "BEGIN IMMEDIATE;";
+        begin.ExecuteNonQuery();
+        return new Release(held);
+    }
+
+    private sealed class Release(Microsoft.Data.Sqlite.SqliteConnection held) : IDisposable
+    {
+        public void Dispose()
+        {
+            using (var rollback = held.CreateCommand())
+            {
+                rollback.CommandText = "ROLLBACK;";
+                rollback.ExecuteNonQuery();
+            }
+            held.Dispose();
+        }
+    }
+
+    [Fact]
+    public void AFileRestored_WhileTheLibraryIsBusy_ShowsAgain_WithoutARefresh()
+    {
+        // Review round 2, D-1 (a): restored before the library was free, its row was the file's own again and stayed, but
+        // the view kept it out for the rest of the session (only a read without the row let it go).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(300);
+            f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+            using (HoldTheLibrary(f.Library))
+            {
+                f.Delete("a.jpg");
+                Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
+                TestImages.Write(f.PathOf("a.jpg"), 32, 24); // restored from the Recycle Bin
+            }
+
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Any(t => t.FileName == "a.jpg"), Wait), "the restored file stays hidden");
+            f.Vm.RefreshView();
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+            Assert.Contains(f.Tiles, t => t.FileName == "a.jpg");
+        });
+    }
+
+    [Fact]
+    public void AFileRestoredAndIndexed_BeforeAnyReadWithoutIt_ShowsAgain()
+    {
+        // Review round 2, D-1 (b): the row went (the retry), then the file came back and its folder was indexed, with no
+        // read of the library in between: the next read has the new row, and shows it. The folder's count drops meanwhile.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(300);
+            f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+            var root = f.Vm.Roots.Single();
+            var before = root.Count;
+            using (HoldTheLibrary(f.Library))
+                f.Delete("a.jpg");
+            Assert.True(Sta.PumpUntil(() => !DbRows.Has(f.Library, "a.jpg"), Wait));
+            Assert.True(Sta.PumpUntil(() => root.Count == before - 1, Wait), "the folder still counts the deleted file");
+
+            TestImages.Write(f.PathOf("a.jpg"), 32, 24);
+            f.Library.IndexRoot(root.Model);
+            f.Vm.RefreshView();
+
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Any(t => t.FileName == "a.jpg"), Wait), "the restored file stays hidden");
+        });
+    }
+
+    [Fact]
+    public void ABusyDelete_OfAFoldersOnlyFile_TakesTheFolderOutOfTheTree()
+    {
+        // Review round 2, D nit 4: the tree is built from the rows shown, a busy delete's kept out.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(300);
+            f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5);
+            var top = f.Vm.FolderTree.Single();
+            top.IsExpanded = true;
+            Assert.Contains(top.Children, c => c.Name == "Trips");
+            using (HoldTheLibrary(f.Library))
+            {
+                f.Delete("t.jpg");
+                f.Vm.RefreshView();
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500));
+                var again = f.Vm.FolderTree.Single();
+                again.IsExpanded = true;
+
+                Assert.True(DbRows.Has(f.Library, "t.jpg"));
+                Assert.DoesNotContain(again.Children, c => c.Name == "Trips");
+            }
         });
     }
 
@@ -383,7 +481,7 @@ public class DeleteFilesTests
             Assert.True(Sta.PumpUntil(() => !f.Vm.Roots.Any(r => r.IsIndexing), Wait));
             Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
 
-            Assert.DoesNotContain(f.Library.GetUnion(), r => r.Item.FileName == "a.jpg");
+            Assert.False(DbRows.Has(f.Library, "a.jpg"));
             Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
         });
     }
@@ -417,7 +515,7 @@ public class DeleteFilesTests
             Assert.Equal("Move “t.jpg” to the Recycle Bin?", Assert.Single(f.Questions).Text);
             Assert.Equal([f.PathOf("t.jpg")], Assert.Single(f.Shell.Calls).Paths);
             Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "t.jpg"), Wait));
-            Assert.DoesNotContain(f.Library.GetUnion(), r => r.Item.FileName == "t.jpg");
+            Assert.False(DbRows.Has(f.Library, "t.jpg"));
         });
     }
 

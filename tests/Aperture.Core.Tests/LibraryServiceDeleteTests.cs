@@ -106,7 +106,7 @@ public class LibraryServiceDeleteTests
         var result = await f.Library.DeleteFilesAsync([request], permanent: true, new FakeShell(), IntPtr.Zero);
 
         Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome);
-        Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "t.jpg");
+        Assert.False(DbRows.Has(f.Library, "t.jpg"));
         Assert.Contains(f.Rows, r => r.Item.FileName == "a.jpg");
     }
 
@@ -115,6 +115,7 @@ public class LibraryServiceDeleteTests
     {
         using var f = new Fixture("a.jpg", "b.jpg");
         f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(300);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5); // no retry within the test: the folder's run does it
         DeleteResult result;
         using (var held = f.Library.Database.OpenMetadata())
         {
@@ -131,9 +132,10 @@ public class LibraryServiceDeleteTests
 
         Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome); // the file is gone: that's what's said
         Assert.False(result.RowsRemoved);
-        Assert.Contains(f.Rows, r => r.Item.FileName == "a.jpg"); // its row waits for the folder's next run…
+        Assert.True(DbRows.Has(f.Library, "a.jpg"));                   // its row waits…
+        Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg"); // …kept out of what the library shows…
         f.Library.IndexRoot(f.Root);
-        Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg"); // …which removes it
+        Assert.False(DbRows.Has(f.Library, "a.jpg"));                  // …until the folder's next run removes it
     }
 
     // Another writer holds the library (an index run's write) until disposed.
@@ -197,7 +199,7 @@ public class LibraryServiceDeleteTests
             Assert.False(result.RowsRemoved);
         }
 
-        Assert.True(Eventually(() => f.Rows.All(r => r.Item.FileName != "a.jpg")), "the row stayed");
+        Assert.True(Eventually(() => !DbRows.Has(f.Library, "a.jpg")), "the row stayed");
         Assert.Contains(f.Rows, r => r.Item.FileName == "b.jpg");
     }
 
@@ -215,7 +217,95 @@ public class LibraryServiceDeleteTests
         }
 
         Thread.Sleep(1000); // retries come and go
-        Assert.Contains(f.Rows, r => r.Item.FileName == "a.jpg");
+        Assert.True(DbRows.Has(f.Library, "a.jpg"));
+        Assert.True(Eventually(() => f.Rows.Any(r => r.Item.FileName == "a.jpg")), "the file back on disk stays hidden");
+    }
+
+    [Fact]
+    public async Task ABusyDelete_HidesTheRows_UntilTheyGo_AndSaysWhenTheyHave()
+    {
+        // Review round 2, D-1: what's kept out is the library's (its reads), and it says when the rows have gone or the
+        // file is back, so a view reads them again.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var settled = new List<long>();
+        f.Library.DeletedRowsSettled += (_, roots) => { lock (settled) settled.AddRange(roots); };
+        using (HoldTheLibrary(f.Library))
+        {
+            await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+
+            Assert.True(DbRows.Has(f.Library, "a.jpg"));
+            Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg"); // every read keeps it out
+            Assert.Contains(f.Rows, r => r.Item.FileName == "b.jpg");
+            Assert.Empty(settled);
+        }
+
+        Assert.True(Eventually(() => { lock (settled) return settled.Count > 0; }), "nothing said");
+        lock (settled)
+            Assert.Equal([f.Root.Id], settled.Distinct());
+        Assert.False(DbRows.Has(f.Library, "a.jpg"));
+    }
+
+    [Fact]
+    public async Task AFileRestoredWhileTheRetryWaitsForTheLibrary_KeepsItsRow()
+    {
+        // Review round 2, D-1 (c): whether the file is back is read once the library is held, not before the wait for it.
+        using var f = new Fixture("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromSeconds(5);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var held = HoldTheLibrary(f.Library);
+        using var waiting = new ManualResetEventSlim();
+        var attempts = 0;
+        f.Library.BeforeRemovingRows = () =>
+        {
+            if (Interlocked.Increment(ref attempts) == 2) // the first retry, about to wait for the library
+            {
+                TestImages.Write(f.Photos.Combine("a.jpg"), 32, 24); // restored as it waits
+                waiting.Set();
+            }
+        };
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+        Assert.False(result.RowsRemoved);
+        f.Library.DeleteBusyTimeout = TimeSpan.FromSeconds(5); // the retry waits long enough for the release below
+
+        Assert.True(waiting.Wait(TimeSpan.FromSeconds(20)));
+        Thread.Sleep(200);
+        held.Dispose(); // the library free: the retry has it now, with the file back
+
+        Assert.True(Eventually(() => f.Rows.Any(r => r.Item.FileName == "a.jpg")), "the restored file's row was lost");
+        Assert.True(DbRows.Has(f.Library, "a.jpg"));
+    }
+
+    [Fact]
+    public async Task AShutdown_WaitsForATryUnderWay()
+    {
+        // Review round 2, R nit 5: the retries are tracked as the delete was: a switch waits for the try under way.
+        using var f = new Fixture("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        using var trying = new ManualResetEventSlim();
+        using var hold = new ManualResetEventSlim();
+        var attempts = 0;
+        f.Library.BeforeRemovingRows = () =>
+        {
+            if (Interlocked.Increment(ref attempts) == 2) // the first retry
+            {
+                trying.Set();
+                hold.Wait(TimeSpan.FromSeconds(30));
+            }
+        };
+        using (HoldTheLibrary(f.Library))
+            await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+        Assert.True(trying.Wait(TimeSpan.FromSeconds(20)));
+
+        var shutdown = f.Library.ShutdownAsync();
+        await Task.Delay(300);
+
+        Assert.False(shutdown.IsCompleted); // waiting for the try under way
+        hold.Set();
+        await shutdown.WaitAsync(TimeSpan.FromSeconds(20));
     }
 
     [Fact]

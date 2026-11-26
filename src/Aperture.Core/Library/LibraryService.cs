@@ -245,7 +245,8 @@ public sealed class LibraryService : IDisposable
     {
         // Both through the reader provider: this is read off the UI thread, and must never join a change the UI thread
         // has under way on the shared provider (a folder's removal, a tag save).
-        var contents = Contents(_items.GetIncludedUnion(), HiddenFolderStore.All(_db.ReadProvider));
+        // A busy delete's files are left out until their rows have gone (review round 2, D-1 / R-1).
+        var contents = Contents(WithoutKeptOut(_items.GetIncludedUnion()), HiddenFolderStore.All(_db.ReadProvider));
         ReadingContents?.Invoke(); // after the reads: a test that holds here holds rows read before whatever it does next
         return contents;
     }
@@ -541,8 +542,10 @@ public sealed class LibraryService : IDisposable
     /// Deletes the files (to the Recycle Bin unless <paramref name="permanent"/>) through <paramref name="shell"/>, on a pool
     /// thread, tracked as a move is: a switch or exit waits for it, and its token (or the shutdown) stops it before the next
     /// file. Then each deleted file's rows (every one the request names) and their thumbnails go, each only if it's still
-    /// where it was read; a library busy past <see cref="DeleteBusyTimeout"/> keeps the rows for the folder's next run
-    /// (<see cref="DeleteResult.RowsRemoved"/> false). One outcome per file, in order.
+    /// where it was read and the file is still gone. A library busy past <see cref="DeleteBusyTimeout"/>
+    /// (<see cref="DeleteResult.RowsRemoved"/> false) keeps the rows a while: <see cref="GetContents"/> leaves them out, and
+    /// the library tries again every <see cref="DeleteRetryDelay"/> until they've gone (or the file is back on disk, its row
+    /// its own again), then says so (<see cref="DeletedRowsSettled"/>). One outcome per file, in order.
     /// </summary>
     public Task<DeleteResult> DeleteFilesAsync(
         IReadOnlyList<DeleteRequest> files, bool permanent, IShellDelete shell, IntPtr owner, CancellationToken ct = default)
@@ -557,9 +560,9 @@ public sealed class LibraryService : IDisposable
                 {
                     var done = FileDeleter.Delete([.. files.Select(f => f.Path)], permanent, shell, owner, linked.Token);
                     var deleted = files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).ToList();
-                    var removed = deleted.Count == 0 || RemoveRows([.. deleted.SelectMany(f => f.Rows)]);
+                    var removed = deleted.Count == 0 || RemoveRows(deleted);
                     if (!removed)
-                        KeepRemoving(deleted); // the library was busy: the rows go once it's free (review round 1, R-2)
+                        KeepRemoving(deleted); // the library was busy: kept out, and the rows go once it's free
                     return new DeleteResult(done, removed);
                 }
                 finally { linked.Dispose(); }
@@ -573,14 +576,37 @@ public sealed class LibraryService : IDisposable
     /// <summary>How long a delete waits for a busy library before trying again later (the connection's own wait included).</summary>
     internal TimeSpan DeleteBusyTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// Raised (on a pool thread) when the rows a busy delete kept have gone, or their files are back on disk: the folders
+    /// (root ids) whose rows a view should read again, and their counts. Not raised for a library shut down first.
+    /// </summary>
+    public event EventHandler<IReadOnlyList<long>>? DeletedRowsSettled;
+
+    /// <summary>Test seam: runs before each try at the deleted files' rows, before the library is waited for.</summary>
+    internal Action? BeforeRemovingRows { get; set; }
+
+    // Deleted files whose rows the library couldn't drop yet (busy): left out of what GetContents reads (review round 2,
+    // D-1 / R-1), until the retry settles them.
+    private readonly object _keptOutLock = new();
+    private readonly HashSet<string> _keptOut = new(StringComparer.OrdinalIgnoreCase);
+
+    private List<LibraryRow> WithoutKeptOut(List<LibraryRow> rows)
+    {
+        lock (_keptOutLock)
+            return _keptOut.Count == 0 ? rows : [.. rows.Where(r => !_keptOut.Contains(r.FullPath))];
+    }
+
     /// <summary>How long between tries at a busy library's rows for deleted files.</summary>
     internal TimeSpan DeleteRetryDelay { get; set; } = TimeSpan.FromSeconds(2);
 
-    // The deleted files' rows, tried again until the library is free (an index run holds it batch after batch), tracked as
-    // the delete was: a switch or exit stops it between tries. A file back on disk by then (restored from the Recycle Bin)
-    // keeps its row: it's its own again.
+    // The deleted files' rows, kept out of what's read and tried again until the library is free (an index run holds it
+    // batch after batch), tracked as the delete was: a switch or exit stops it between tries. A file back on disk by then
+    // (restored from the Recycle Bin) keeps its row, read once the library is held: it's its own again. Settled, the files
+    // are no longer kept out, and the library says which folders to read again.
     private void KeepRemoving(IReadOnlyList<DeleteRequest> deleted)
     {
+        lock (_keptOutLock)
+            _keptOut.UnionWith(deleted.Select(f => f.Path));
         lock (_indexLock)
         {
             if (_shuttingDown)
@@ -593,9 +619,12 @@ public sealed class LibraryService : IDisposable
                     while (!stop.IsCancellationRequested)
                     {
                         await Task.Delay(DeleteRetryDelay, stop).ConfigureAwait(false);
-                        var rows = deleted.Where(f => !File.Exists(f.Path)).SelectMany(f => f.Rows).ToList();
-                        if (rows.Count == 0 || RemoveRows(rows))
-                            return;
+                        if (!RemoveRows(deleted))
+                            continue;
+                        lock (_keptOutLock)
+                            _keptOut.ExceptWith(deleted.Select(f => f.Path));
+                        DeletedRowsSettled?.Invoke(this, [.. deleted.SelectMany(f => f.Rows).Select(r => r.RootId).Distinct()]);
+                        return;
                     }
                 }
                 catch (OperationCanceledException)
@@ -612,10 +641,12 @@ public sealed class LibraryService : IDisposable
         }
     }
 
-    // The deleted files' rows, each only where it was read, and their thumbnails; false when the library stayed busy (the
-    // rows stay: the next run of their folder finds the files gone and removes them).
-    private bool RemoveRows(IReadOnlyList<ItemKey> rows)
+    // The deleted files' rows, each only where it was read and only while the file is still gone (read once the library is
+    // held: a file restored as the library was waited for keeps its row), and their thumbnails; false when the library
+    // stayed busy (the caller tries again later, or the folder's next run removes them).
+    private bool RemoveRows(IReadOnlyList<DeleteRequest> deleted)
     {
+        BeforeRemovingRows?.Invoke();
         var ids = new List<long>();
         try
         {
@@ -624,19 +655,22 @@ public sealed class LibraryService : IDisposable
             // The connection's own wait (5 s, ApertureDatabase) is the floor otherwise (review round 1, R nit 1); set back
             // before the connection goes back to the pool, as FileMoves does.
             using var wait = new BusyTimeout(conn, (long)DeleteBusyTimeout.TotalMilliseconds);
-            using var tx = conn.BeginTransaction();
+            using var tx = conn.BeginTransaction(deferred: false); // BEGIN IMMEDIATE: the library is held from here
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = "DELETE FROM items WHERE root_id = @root AND rel_path = @rel RETURNING id;";
             var root = cmd.Parameters.Add("@root", Microsoft.Data.Sqlite.SqliteType.Integer);
             var rel = cmd.Parameters.Add("@rel", Microsoft.Data.Sqlite.SqliteType.Text);
-            foreach (var row in rows)
+            foreach (var file in deleted.Where(f => !File.Exists(f.Path)))
             {
-                root.Value = row.RootId;
-                rel.Value = row.RelPath;
-                using var reader = cmd.ExecuteReader();
-                while (reader.Read())
-                    ids.Add(reader.GetInt64(0));
+                foreach (var row in file.Rows)
+                {
+                    root.Value = row.RootId;
+                    rel.Value = row.RelPath;
+                    using var reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                        ids.Add(reader.GetInt64(0));
+                }
             }
             tx.Commit();
         }

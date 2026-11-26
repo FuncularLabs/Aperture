@@ -17,10 +17,11 @@ public static partial class FileNameStamp
     };
 
     // Words a camera puts after a stamp or a counter (PXL_….MP / .NIGHT / .PORTRAIT, …_BURST001_COVER, WIN_…_Pro, "… at
-    // 18.36.12"): boilerplate only beside a run of digits; alone ("Portrait.jpg", "Night.jpg") they're a name.
+    // 6.36.12 PM"): boilerplate only in a name that has digits; in a name without any ("Portrait.jpg", "Night.jpg") they're
+    // a name.
     private static readonly HashSet<string> AfterAStamp = new(StringComparer.OrdinalIgnoreCase)
     {
-        "MP", "NIGHT", "PORTRAIT", "COVER", "BURST", "Pro", "at",
+        "MP", "NIGHT", "PORTRAIT", "COVER", "BURST", "Pro", "at", "AM", "PM",
     };
 
     /// <summary>

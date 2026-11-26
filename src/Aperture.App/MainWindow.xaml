@@ -387,7 +387,8 @@
                 <Popup x:Name="QuickPicksPopup" PlacementTarget="{Binding ElementName=SearchBorder}" Placement="Bottom"
                        IsOpen="{Binding QuickPicksOpen, Mode=OneWay}" StaysOpen="True" AllowsTransparency="True">
                     <Border x:Name="QuickPickPanel" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
-                            BorderThickness="1" CornerRadius="8" Padding="12" Width="320" Margin="0,4,8,8" SnapsToDevicePixels="True">
+                            BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,4,8,8" SnapsToDevicePixels="True"
+                            Width="{Binding ActualWidth, ElementName=SearchBorder}" MinWidth="200">
                         <Border.Effect>
                             <DropShadowEffect Color="#22000000" BlurRadius="16" ShadowDepth="2" Direction="270" />
                         </Border.Effect>
@@ -581,8 +582,8 @@
                             Command="{Binding CyclePreviewCommand}"
                             ToolTip="Preview / inspector pane — click to cycle: right → bottom → off" />
                     <!-- sync status pill: at most so wide, cut with an ellipsis (it names a folder: any length) -->
-                    <Border Background="#EEF1F6" CornerRadius="11" Padding="10,4" Margin="12,2,0,2" MaxWidth="280"
-                            VerticalAlignment="Center">
+                    <Border x:Name="SyncStatusPill" Background="#EEF1F6" CornerRadius="11" Padding="10,4" Margin="12,2,0,2"
+                            MaxWidth="280" VerticalAlignment="Center">
                         <Border.Style>
                             <Style TargetType="Border">
                                 <Setter Property="Visibility" Value="Visible" />

@@ -66,8 +66,8 @@ on your machine — it never uploads anything or phones home.
 - **Quick view** (`Space` / `Enter` / double-click) — a full-screen quick-look with `←`/`→`
   paging and zoom (`Ctrl`+wheel at the pointer, `Ctrl`+`±`, `Ctrl`+`0` to fit; drag to look
   around a zoomed photo); right-click for the item's menu. Videos play in it: a video opens
-  paused, with a play button in its middle, and `Space`, a click or the play button plays and
-  pauses it; a seek bar and the time show where it is. Repeat, mute and volume too (the first
+  paused, with a play button in its middle, and `Space`, a click or the controls' play button
+  plays and pauses it; a seek bar and the time show where it is. Repeat, mute and volume too (the first
   video plays muted; after that, each starts with the sound and repeat you last left).
 - **Inspector pane** (dockable right or bottom) — large preview with zoom/pan, the item's
   tags & notes, and full EXIF/metadata.

@@ -142,6 +142,7 @@ public class MoveToMenuTests
     [Theory]
     [InlineData(-1, -1, true)]   // Shift+F10, the menu key: no pointer
     [InlineData(-1, 20, true)]
+    [InlineData(20, -1, true)]   // either one (review round 2, R nit 5)
     [InlineData(10, 20, false)]  // a right-click
     [InlineData(0, 0, false)]
     public void AMenuOpenedFromTheKeyboard_IsToldByItsPointer(double left, double top, bool fromKeyboard) =>

@@ -135,8 +135,8 @@ public partial class MainWindow : Window
         }
         if (e.PropertyName == nameof(MainViewModel.QuickLookVisit))
             OnQuickLookVisit();
-        // What the toolbar's actions say changes their one-line width without changing the bar's size, nor (collapsing or
-        // pill mode) any group's (review round 1, R-3): checked again once they're laid out.
+        // What the toolbar's actions say can change their one-line width without changing the bar's size (review round 1,
+        // R-3): checked again once they're laid out (the groups' own size changes are heard too).
         if (e.PropertyName is nameof(MainViewModel.SyncStatus) or nameof(MainViewModel.PreviewLabel))
             Dispatcher.BeginInvoke(LayOutToolbar, System.Windows.Threading.DispatcherPriority.Loaded);
     }
@@ -522,13 +522,15 @@ public partial class MainWindow : Window
     }
 
     // --- The toolbar (0.9.3 item 4): the actions wrap (a WrapPanel); the search is a pill exactly when it's empty, not
-    // wanted, and the bar is tight — tight meaning the actions on one line and the full box wouldn't fit beside each
-    // other. Checked on every change of the bar's width, the actions' height (a long sync status wraps them), and the
-    // search's text and focus. ---
+    // wanted, not focused, and the bar is tight — tight meaning the actions on one line, the sync status at its allowance,
+    // and a 200-wide box wouldn't fit beside each other. The status's own text never decides it (review round 2, R-2): it
+    // takes what's left on the line, cut with an ellipsis. Checked on every change of the bar's width, an action group's
+    // size, and the search's text and focus. ---
 
     // The full box; the narrowest it is beside the actions on one line before the bar counts as tight (review round 1: at
-    // the window's default width a new window showed the pill); the narrowest it ever is (beside the widest action group).
-    private const double FullSearchWidth = 320, OneLineSearch = 200, NarrowestSearch = 120;
+    // the window's default width a new window showed the pill); the narrowest it ever is. The sync status: what it's
+    // counted as, whatever it says, and the most it takes.
+    private const double FullSearchWidth = 320, OneLineSearch = 200, NarrowestSearch = 120, StatusAllowance = 160, StatusMost = 280;
 
     /// <summary>The pill exactly when the bar is tight and the search is empty, not wanted (opened and not left) and not focused.</summary>
     internal static bool ShowsSearchPill(bool tight, bool hasText, bool wanted, bool focused) =>
@@ -585,15 +587,18 @@ public partial class MainWindow : Window
         var available = Toolbar.ActualWidth;
         if (available <= 0)
             return;
-        double oneLine = 0, widest = 0;
+        // The actions but the status, as they ask; the status at its allowance, shown or not, whatever it says.
+        var statusMargin = SyncStatusPill.Margin.Left + SyncStatusPill.Margin.Right;
+        double others = 0, widest = StatusAllowance + statusMargin;
         foreach (UIElement child in ToolbarActions.Children)
         {
-            if (child.Visibility == Visibility.Collapsed)
+            if (child.Visibility == Visibility.Collapsed || ReferenceEquals(child, SyncStatusPill))
                 continue;
             var width = child.DesiredSize.Width;
-            oneLine += width;
+            others += width;
             widest = Math.Max(widest, width);
         }
+        var oneLine = others + StatusAllowance + statusMargin;
         var menu = SettingsToggle.DesiredSize.Width + ToolbarRight.Margin.Left + ToolbarRight.Margin.Right + SearchBorder.Margin.Right;
         var beside = available - oneLine - menu; // the room for the box beside the actions on one line
         var tight = beside < OneLineSearch;
@@ -605,6 +610,11 @@ public partial class MainWindow : Window
         SearchBorder.Width = tight
             ? Math.Clamp(available - widest - menu, NarrowestSearch, FullSearchWidth)
             : Math.Min(beside, FullSearchWidth);
+        // The status takes what's left of the line beside the box (never pushing it), up to its most; on a tight bar, its
+        // allowance (so its text never wraps the bar onto another line, nor off one).
+        SyncStatusPill.MaxWidth = tight
+            ? StatusAllowance
+            : Math.Clamp(available - others - statusMargin - menu - SearchBorder.Width, StatusAllowance, StatusMost);
         if (ViewModel?.QuickPicksOpen == true)
         {
             // The picks follow the box when it moves or changes width (a popup doesn't by itself).

@@ -183,6 +183,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ActivateItemCommand = new RelayCommand<object>(ActivateItem);
 
         _library.RootChanged += OnRootChanged;
+        _library.DeletedRowsSettled += OnDeletedRowsSettled;
 
         // Null (never saved) leaves RestoreExpansion to fall back to "roots expanded".
         _expandedFolders = _library.Settings.Current.ExpandedFolders is { } saved ? [.. saved] : null;
@@ -1834,9 +1835,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private bool _isDeleting;
 
-    // Deleted files whose rows the library couldn't drop yet (busy): kept out of what's shown (SetRows).
-    private readonly HashSet<string> _deletedUnremoved = new(StringComparer.OrdinalIgnoreCase);
-
     /// <summary>A delete is running: Delete and Move to are unavailable, and the status bar says so (<see cref="MoveText"/>).</summary>
     public bool IsDeleting
     {
@@ -1947,15 +1945,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 .Select(d => d.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (deleted.Count > 0)
             {
-                // Out of the grid at once, from the outcomes (a library too busy to drop their rows keeps them for a while:
-                // they mustn't show meanwhile, nor come back with the next read), then read again as the library has them.
-                if (!result.RowsRemoved)
-                    _deletedUnremoved.UnionWith(deleted);
-                SetRows(new LibraryContents([.. _allRows.Where(r => !deleted.Contains(r.FullPath))], _hiddenFolders), null, read: false);
+                // Out of the grid at once, from the outcomes, then read again as the library has them (a library too busy to
+                // drop their rows leaves them out of its reads until they've gone, and says so: OnDeletedRowsSettled).
+                SetRows(new LibraryContents([.. _allRows.Where(r => !deleted.Contains(r.FullPath))], _hiddenFolders), null);
                 RequestBuildView();
                 var affected = requests.Where(r => deleted.Contains(r.Path)).SelectMany(r => r.Rows).Select(k => k.RootId).Distinct().ToList();
                 foreach (var rootId in affected)
-                    RequestRefresh(rows: result.RowsRemoved, tree: true, countRoot: rootId);
+                    RequestRefresh(rows: true, tree: true, countRoot: rootId);
                 foreach (var rootId in affected)
                 {
                     bool paused;
@@ -2772,24 +2768,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     // The rows the window shows are now these: a new version, with the folder index that goes with them (built from them
     // when next needed, unless a read in the background built it already).
-    private void SetRows(LibraryContents contents, FolderIndex? index, bool read = true)
+    private void SetRows(LibraryContents contents, FolderIndex? index)
     {
-        if (_deletedUnremoved.Count > 0)
-        {
-            // Files deleted while the library was busy (X5; review round 1, R-2): their rows are kept out of what's shown
-            // until a read of the library no longer has them (it removes them once it's free, or the folder's next run
-            // does). Only a read says so: rows set from memory (the delete's own drop) aren't the library's word.
-            if (read)
-            {
-                var paths = contents.Rows.Select(r => r.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                _deletedUnremoved.RemoveWhere(path => !paths.Contains(path));
-            }
-            if (_deletedUnremoved.Count > 0)
-            {
-                contents = contents with { Rows = [.. contents.Rows.Where(r => !_deletedUnremoved.Contains(r.FullPath))] };
-                index = null; // built from the rows shown
-            }
-        }
         (_allRows, _hiddenFolders) = (contents.Rows, contents.Hidden);
         _folderIndex = index;
         _rowsVersion++;
@@ -3766,6 +3746,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         UpdateSyncStatus();
     }
 
+    // A busy delete's rows have gone, or their files are back (on a pool thread): the folders' rows and counts read again.
+    private void OnDeletedRowsSettled(object? sender, IReadOnlyList<long> rootIds)
+    {
+        if (_closing)
+            return;
+        RunOnUi(() =>
+        {
+            foreach (var rootId in rootIds)
+                RequestRefresh(rows: true, tree: true, countRoot: rootId);
+        });
+    }
+
     private void OnRootChanged(object? sender, long rootId)
     {
         // Fired on a background thread by the watcher (already debounced). An exception on that timer
@@ -3837,6 +3829,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _closing = true;
         _updateCheckGeneration++; // in-flight GitHub checks must not write back after shutdown
         _library.RootChanged -= OnRootChanged;
+        _library.DeletedRowsSettled -= OnDeletedRowsSettled;
         CancelAllIndexing();      // cancels each in-flight index (its token is linked to ShutdownAsync's)
         _buildDebounce?.Cancel();
         _searchDebounce?.Cancel();

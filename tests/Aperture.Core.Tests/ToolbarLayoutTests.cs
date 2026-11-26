@@ -305,36 +305,47 @@ public class ToolbarLayoutTests
         });
     }
 
-    [Fact]
-    public void TheSyncStatusShrinking_BringsTheBoxBack()
+    [Theory]
+    [InlineData(1280, "")]
+    [InlineData(1280, "beach")]
+    [InlineData(1100, "")]
+    [InlineData(1100, "beach")]
+    [InlineData(1600, "")]
+    public void TheBarsShape_DoesntFollowTheStatus(double width, string search)
     {
-        // Review round 1, R-3: the bar was checked only when its own size or the actions' changed; a status shrinking back
-        // ("up to date" after "Indexing …") changes neither in pill mode, so the pill stayed.
-        WithWindow(1200, v =>
+        // Review round 2, R-2: while a folder indexed, the status's text ("Indexing Camera Uploads: 1,234 of 12,345 files")
+        // turned the search into a pill and back, and the bar from one line to two: the grid jumped. The status takes what's
+        // left, cut with an ellipsis; the pill, the box's width and the bar's height stay as they are.
+        WithWindow(width, v =>
         {
-            const string shortStatus = "1 items  ·  up to date";
-            var longStatus = "Indexing " + new string('x', 80) + "…";
-            var found = false;
-            for (var width = 1000; width <= 1700 && !found; width += 20)
+            v.Vm.SearchInput = search;
+            var shapes = new List<(bool Pill, double Box, double Height)>();
+            foreach (var status in new[]
             {
-                v.Resize(width);
-                v.Vm.SyncStatus = shortStatus;
+                "12,345 items  ·  up to date", "Indexing…", "Counting files in Camera Uploads… 1,234 so far",
+                "Indexing Camera Uploads: 1,234 of 12,345 files", "", "Indexing " + new string('x', 80) + "…",
+            })
+            {
+                v.Vm.SyncStatus = status;
                 Settle();
-                if (v.Pill.IsVisible)
-                    continue;
-                v.Vm.SyncStatus = longStatus;
-                Settle();
-                if (!v.Pill.IsVisible)
-                    continue;
-                found = true;
-
-                v.Vm.SyncStatus = shortStatus; // indexing done
-                Settle();
-
-                Assert.False(v.Pill.IsVisible, $"at {width}: still a pill after the status shrank");
-                Assert.True(v.Search.IsVisible);
+                AssertNothingCutOffOrCovered(v, width);
+                shapes.Add((v.Pill.IsVisible, Math.Round(v.Search.ActualWidth), Math.Round(v.Bar.ActualHeight)));
             }
-            Assert.True(found, "no width where a long status makes the bar tight");
+
+            Assert.Single(shapes.Distinct());
+        });
+    }
+
+    [Fact]
+    public void TheQuickPicks_AreAsWideAsTheBox()
+    {
+        // Review round 2, R-2 (related): a narrower box (200–319) had a 320-wide panel under it, past its edge.
+        WithWindow(1280, v =>
+        {
+            var panel = (FrameworkElement)v.Window.FindName("QuickPickPanel");
+            var binding = System.Windows.Data.BindingOperations.GetBinding(panel, FrameworkElement.WidthProperty);
+            Assert.Equal("ActualWidth", binding?.Path?.Path);
+            Assert.Equal("SearchBorder", binding?.ElementName);
         });
     }
 
