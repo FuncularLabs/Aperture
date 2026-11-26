@@ -110,17 +110,25 @@ public sealed class AppPrefsStore
 
     // A name Windows doesn't take: a character it doesn't allow in a path (a NUL, a control character, |), or in a folder's
     // name after the path's root (<, >, ", *, ?, :), or in a share's server and share names (review round 15, D F3); or a
-    // name longer than any volume takes (review round 16, R F-2). A long path's \\?\ keeps its ? (review round 14, R-3: the
-    // path's list alone let <, *, ? by).
+    // name longer than any volume takes (review round 16, R F-2); or, in a spelling Windows takes as written (\\?\, \??\),
+    // a . or .. name, or a / in a name, which it refuses there (review round 18, D F-2). A long path's \\?\ keeps its ?
+    // (review round 14, R-3: the path's list alone let <, *, ? by).
     private static bool HasANameWindowsDoesntTake(string path)
     {
         if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             return true;
         var root = Path.GetPathRoot(path) ?? "";
-        return path[root.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            .Concat(ShareNames(root))
-            .Any(name => name.Length > LongestName || name.IndexOfAny(NotInAName) >= 0);
+        var literal = IsAsWritten(path);
+        var names = literal
+            ? path[root.Length..].Split(Path.DirectorySeparatorChar) // a / is a name's own there: refused (it's not a name's character)
+            : path[root.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return names.Concat(ShareNames(root))
+            .Any(name => name.Length > LongestName || name.IndexOfAny(NotInAName) >= 0 || literal && name is "." or "..");
     }
+
+    // A path in a spelling Windows takes as written, its names unread (\\?\, \??\).
+    private static bool IsAsWritten(string path) =>
+        path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\??\", StringComparison.Ordinal);
 
     // The most folders deep a recent folder may be (review round 17, R F-1: a look climbs a folder a call, so one thousands
     // deep, a hand edit, held Move to and Delete for minutes and then overflowed the stack, at every click; lens R
@@ -128,9 +136,18 @@ public sealed class AppPrefsStore
     private const int MostLevels = 1_000;
 
     // The folders below a path's root.
-    private static int LevelsOf(string path) =>
+    private static int LevelsOf(string path) => NamesBelowTheRoot(path).Length;
+
+    private static string[] NamesBelowTheRoot(string path) =>
         path[(Path.GetPathRoot(path) ?? "").Length..]
-            .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries).Length;
+            .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+
+    // A path Windows reads as another, told by its text alone: a name ending in a dot or a space (. and .. among them; a
+    // path spelt to be taken as written, \\?\ or \??\, isn't read as another: its . and .. are refused, above). Never on disk: the load runs as the window opens, and Windows' own read (GetFullPath)
+    // reads the disk for a ~ in the path, a share away for 42 s (review round 18, R F-1). Anything else Windows reads as
+    // another (a device's name) is found out at the folder's use, off the UI thread, and dropped then.
+    private static bool ReadAsAnotherByItsText(string path) =>
+        !IsAsWritten(path) && NamesBelowTheRoot(path).Any(name => name[^1] is '.' or ' ');
 
     // The longest name any of Windows' volumes takes (NTFS, exFAT, FAT32, ReFS): a longer one is refused as a bad name,
     // which a look reads as out of reach, for good (review round 16, R F-2).
@@ -180,8 +197,9 @@ public sealed class AppPrefsStore
     // path that isn't fully qualified (it would be read against whatever folder the process is in); one .NET can't read
     // (review round 13, R F-2: a key it can't read passes alone, as at the top); one holding a name Windows doesn't take (a
     // character it doesn't allow, in a folder's name or a share's; a name longer than a volume takes); one as long as
-    // Windows' calls throw at; one Windows reads as another (a trailing dot or space, a . or .., which Move to would
-    // refuse at every use: review round 17, D F-1); and one more than 1,000 folders deep (review round 17, R F-1).
+    // Windows' calls throw at; one Windows reads as another by its text (a trailing dot or space, a . or .., which Move to
+    // would refuse at every use: review round 17, D F-1; by its text alone: round 18, R F-1); and one more than 1,000
+    // folders deep (review round 17, R F-1). All read as text: the load never touches the disk.
     private static IReadOnlyList<MoveDestinationUse> Destinations(JsonElement array)
     {
         var entries = new List<MoveDestinationUse>();
@@ -207,7 +225,7 @@ public sealed class AppPrefsStore
             }
             if (string.IsNullOrWhiteSpace(path) || uses is not > 0 || last is not >= 0
                 || path.Length >= LongestPath || HasANameWindowsDoesntTake(path) || !IsFullyQualified(path)
-                || FileMoves.NameReadAsAnother(path) is not null || LevelsOf(path) > MostLevels)
+                || ReadAsAnotherByItsText(path) || LevelsOf(path) > MostLevels)
                 continue;
             entries.Add(new MoveDestinationUse(path, uses.Value, last.Value));
         }

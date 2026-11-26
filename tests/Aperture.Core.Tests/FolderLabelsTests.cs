@@ -94,6 +94,16 @@ public class FolderLabelsTests
     }
 
     [Fact]
+    public void ThePathBelowACloudFolder_IsReadAsText()
+    {
+        // Review round 18, R F-2: as text, never on disk (the path below was GetRelativePath's, which reads the disk for a
+        // ~ name: a NAS away held the tile menu 42 s). A name Windows would read otherwise is shown as it's written.
+        Assert.Equal(["Dropbox › Family.", "Dropbox"], Labels(Paul,
+            ("Pictures", @"C:\Users\Paul\Dropbox\Family.\Pictures"),
+            ("Pictures", @"C:\Users\Paul\Dropbox\Pictures")));
+    }
+
+    [Fact]
     public void TwoInOneCloudFolder_AreToldApartByThePathBelowIt()
     {
         Assert.Equal(["Dropbox", "Dropbox › Family", "Dropbox › Family › 2019"], Labels(Paul,

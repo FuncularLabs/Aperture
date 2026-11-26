@@ -204,6 +204,52 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void ARecentFoldersNameCheck_IsOffTheUiThread()
+    {
+        // Review round 18, R F-1: Windows' read of a recent folder's name reads the disk for a ~ in it (a NAS away: 42 s);
+        // it runs with the look, off the UI thread: the command returns at once while it's held.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Remember(f.Trips);
+            using var held = new ManualResetEventSlim();
+            f.Vm.ReadAsAnother = path =>
+            {
+                held.Wait(TimeSpan.FromSeconds(3));
+                return FileMoves.NameReadAsAnother(path);
+            };
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            f.Vm.MoveToFolderCommand.Execute(new MoveToChoice(f.Tile("a.jpg"), f.Trips));
+            var returnedAfter = clock.Elapsed;
+            held.Set();
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsMoving, Wait), "still moving");
+
+            Assert.True(returnedAfter < TimeSpan.FromSeconds(1), $"the command held the window {returnedAfter}");
+            Assert.True(File.Exists(Path.Combine(f.Trips, "a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void ARecentFolderWindowsReadsAsAnother_IsSaidAndDropped()
+    {
+        // Review round 17, D F-1 (and round 18, R F-1): one the load's text rules let by (or written since) is found out at
+        // its use, said, and dropped: there's a way to drop it.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var odd = f.Outside.Combine("Trips.");
+            f.Remember(f.Trips, odd);
+
+            f.MoveToRecent(odd, "a.jpg");
+
+            Assert.Equal(MainViewModel.NothingMovedInto("Trips."), Assert.Single(f.Summaries));
+            Assert.Equal([f.Trips], f.History);
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
     public void ARecentFolderGone_IsSaidAndDropped_BeforeAnyQuestion()
     {
         Sta.Run(() =>

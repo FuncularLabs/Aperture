@@ -76,8 +76,11 @@ public static class FolderLabels
             {
                 if (CloudName(at, context) is { } cloud)
                 {
-                    var below = Path.GetRelativePath(at, parentPath);
-                    var longer = below == "." ? cloud : cloud + Step + string.Join(Step, below.Split(Path.DirectorySeparatorChar));
+                    // The path below it, as text (GetRelativePath read the disk for a ~ name: a NAS away held the tile
+                    // menu 42 s: 0.9.3 review round 18, R F-2): at is the text of one of its parents.
+                    var below = parentPath.Length > at.Length ? parentPath[at.Length..] : "";
+                    var names = below.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+                    var longer = names.Length == 0 ? cloud : cloud + Step + string.Join(Step, names);
                     return new Place(cloud, longer, parentPath);
                 }
             }

@@ -1650,6 +1650,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>How Move to looks at its folder (off the UI thread): the indexer's look; a seam (a switch during it: tests).</summary>
     internal Func<string, FolderPresence> LookAtFolder { get; set; } = FolderLook.Of;
 
+    /// <summary>
+    /// The first name Windows reads as another in a folder's path, or null (<see cref="FileMoves.NameReadAsAnother"/>); a
+    /// seam. It can read the disk (a ~ in the path: review round 18, R F-1).
+    /// </summary>
+    internal Func<string, string?> ReadAsAnother { get; set; } = FileMoves.NameReadAsAnother;
+
     /// <summary>Asks whether to go on with a move out of what this library indexes. Settable for tests.</summary>
     internal Func<string, bool> ConfirmMove { get; set; } = ConfirmWithDialog;
 
@@ -1771,10 +1777,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var picked = recent ?? PickMoveDestination(FolderShown());
         if (string.IsNullOrWhiteSpace(picked) || _closing)
             return;
-        if (FileMoves.NameReadAsAnother(picked) is { } odd)
+        if (recent is null && ReadAsAnother(picked) is { } odd)
         {
             // Windows' path rules read "Trips." as "Trips": checked before the folder is read here, which reads it that
-            // way too (round 17, R F-1 / D F-1); the name said is the one read as another (round 18, D-2).
+            // way too (round 17, R F-1 / D F-1); the name said is the one read as another (round 18, D-2). A recent folder's
+            // is checked off the UI thread, with its look (below).
             ShowMoveSummary(NothingMovedInto(odd));
             return;
         }
@@ -1782,7 +1789,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsMoving = true;
         try
         {
-            if (recent is not null && await Task.Run(() => LookAtFolder(recent)) is var presence && presence != FolderPresence.There)
+            // A recent folder: Windows' read of its name, then its look, off the UI thread (the read reads the disk for a ~
+            // in the path: a share away held the window 42 s: 0.9.3 review round 18, R F-1).
+            var (oddRecent, presence) = recent is null
+                ? (null, FolderPresence.There)
+                : await Task.Run(() => ReadAsAnother(recent) is { } o ? (o, FolderPresence.There) : ((string?)null, LookAtFolder(recent)));
+            if (recent is not null && oddRecent is not null)
+            {
+                // Read as another, it can never be moved into: said, and dropped (review round 17, D F-1).
+                ForgetDestination(recent);
+                if (!_closing)
+                    ShowMoveSummary(NothingMovedInto(oddRecent));
+                return;
+            }
+            if (recent is not null && presence != FolderPresence.There)
             {
                 // Gone since it was used (R4): said before any question, read off the UI thread; it leaves the history. Out of
                 // reach (a share asleep, a drive unplugged: review round 5, R nit 2) is said too, and kept.

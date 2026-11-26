@@ -112,7 +112,14 @@ public class AppPrefsStoreTests
               {"path": "C:\\Trips.", "uses": 1000, "lastUsed": {{T}}},
               {"path": "C:\\Trips ", "uses": 2, "lastUsed": {{T}}},
               {"path": "C:\\Photos\\..\\Trips", "uses": 2, "lastUsed": {{T}}},
-              {"path": "C:\\Trips\\.", "uses": 2, "lastUsed": {{T}}}
+              {"path": "C:\\Trips\\.", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\C:\\Trips.", "uses": 1, "lastUsed": {{T - 9}}},
+              {"path": "\\\\?\\C:\\Photos\\..\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\C:\\Trips\\.", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\C:\\Photos\\.\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\C:\\Photos/Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\??\\C:\\Photos\\..\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\??\\C:\\Trips.", "uses": 1, "lastUsed": {{T - 10}}}
             ]}
             """);
 
@@ -123,9 +130,11 @@ public class AppPrefsStoreTests
         // A share's server and share names are names too: a * or ? in them is dropped (review round 15, D F3), however the
         // share is spelt (\\.\UNC\, \??\UNC\: review round 16, R F-1). A name longer than any volume takes (255) is dropped
         // (review round 16, R F-2). So is a path Windows reads as another (a trailing dot or space, a . or .. in it), which
-        // Move to would refuse at every use, with no way to drop it (review round 17, D F-1).
+        // Move to would refuse at every use, with no way to drop it (review round 17, D F-1). In the spellings Windows takes
+        // as written (\\?\, \??\), a . or .. name or a / in a name is refused, not read as another: dropped too; a trailing
+        // dot there is a name's own, kept (review round 18, D F-2).
         Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long", "C:/Photos/Trips", @"\\?\UNC\server\share\Kept", @"\\.\C:\Dot",
-                @"\\.\UNC\server\share\Kept", @"C:\" + new string('b', 255)],
+                @"\\.\UNC\server\share\Kept", @"C:\" + new string('b', 255), @"\\?\C:\Trips.", @"\??\C:\Trips."],
             read.MoveDestinations.Select(d => d.Path));
     }
 
@@ -165,7 +174,7 @@ public class AppPrefsStoreTests
         // Review round 17, R F-1: a recent folder thousands of folders deep (a hand edit) passed every rule, and the look
         // at it climbed a level a call: minutes with Move to and Delete held, then a stack overflow past ~9,300 levels, at
         // every click. A path more than 1,000 folders deep is dropped as it's read (no picker gives one near it).
-        string Deep(int levels) => @"C:\" + string.Join(@"\", Enumerable.Repeat("a", levels));
+        string Deep(int levels, string sep = @"\") => @"C:" + sep + string.Join(sep, Enumerable.Repeat("a", levels));
         var json = System.Text.Json.JsonSerializer.Serialize(new
         {
             moveDestinations = new[]
@@ -173,10 +182,13 @@ public class AppPrefsStoreTests
                 new { path = Deep(12_000), uses = 1, lastUsed = T },
                 new { path = Deep(1_001), uses = 1, lastUsed = T },
                 new { path = Deep(1_000), uses = 1, lastUsed = T - 1 },
+                new { path = Deep(1_001, "/"), uses = 1, lastUsed = T },  // written with / (review round 18, R F-3)
+                new { path = Deep(1_000, "/"), uses = 1, lastUsed = T - 2 },
+                new { path = Deep(1_000, @"\\"), uses = 1, lastUsed = T - 3 }, // doubled separators: still 1,000 folders (review round 18, D F-3)
             },
         });
 
-        Assert.Equal([Deep(1_000)], Load(json).MoveDestinations.Select(d => d.Path));
+        Assert.Equal([Deep(1_000), Deep(1_000, "/"), Deep(1_000, @"\\")], Load(json).MoveDestinations.Select(d => d.Path));
     }
 
     // A path of exactly n characters on C:, its names 200 characters each but the last (at most 255).
