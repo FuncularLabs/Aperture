@@ -259,6 +259,55 @@ public class DeleteFilesTests
         });
     }
 
+    /// <summary>Passes reports on, and lets a test act on each first (to hold the run there).</summary>
+    private sealed class WatchedProgress(IProgress<Models.IndexProgress>? inner, Action<Models.IndexProgress> first) : IProgress<Models.IndexProgress>
+    {
+        public void Report(Models.IndexProgress value)
+        {
+            first(value);
+            inner?.Report(value);
+        }
+    }
+
+    [Fact]
+    public void ADeleteDuringARun_LeavesNoRow()
+    {
+        // X5 (test-plan review m6 b): a file deleted while its folder is being indexed doesn't come back as a row once the
+        // runs settle. The folder isn't watched yet (the run under way watches it when done), so the delete starts its
+        // next run, which reads the folder as it is after the delete.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteBusyTimeout = TimeSpan.FromSeconds(1);
+            using var gate = new ManualResetEventSlim();
+            using var held = new ManualResetEventSlim();
+            var first = 1;
+            f.Library.WrapIndexProgress = (_, inner) => new WatchedProgress(inner, p =>
+            {
+                if (p.Phase == Models.IndexPhase.Pruning && Interlocked.Exchange(ref first, 0) == 1)
+                {
+                    held.Set(); // the run has read the folder (a.jpg in it) and is about to prune
+                    gate.Wait(TimeSpan.FromSeconds(30));
+                }
+            });
+            File.SetLastWriteTimeUtc(f.PathOf("a.jpg"), DateTime.UtcNow.AddMinutes(-1)); // changed: the run reads it again
+            f.Vm.StartupReconcileDelay = TimeSpan.Zero;
+            f.Vm.StartBackgroundRefresh();
+            Assert.True(Sta.PumpUntil(() => held.IsSet, Wait), "the run didn't reach its prune");
+            var root = f.Tile("a.jpg").Item.RootId;
+            f.Indexed.Clear();
+
+            f.Delete("a.jpg");
+            Assert.Contains(root, f.Indexed); // its next run started, after the delete
+            gate.Set();
+            Assert.True(Sta.PumpUntil(() => !f.Vm.Roots.Any(r => r.IsIndexing), Wait));
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+
+            Assert.DoesNotContain(f.Library.GetUnion(), r => r.Item.FileName == "a.jpg");
+            Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
+        });
+    }
+
     [Fact]
     public void TagsAndNotes_Stay()
     {

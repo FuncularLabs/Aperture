@@ -77,9 +77,10 @@ public sealed class ShellFileOperation : IShellDelete
         }
     }
 
-    // One file's sink: what Windows said of it, and the stop before it once the token is cancelled.
+    // One file's sink: what Windows said of it, and the stop before it once the token is cancelled. Its other callbacks
+    // say "go on" (S_OK): anything else would cancel the operation.
     [ComVisible(true)]
-    private sealed class ItemSink(string path, CancellationToken ct, Action<string>? deleting) : IFileOperationProgressSink
+    internal sealed class ItemSink(string path, CancellationToken ct, Action<string>? deleting) : IFileOperationProgressSink
     {
         public string Path { get; } = path;
         public int? Said { get; private set; }

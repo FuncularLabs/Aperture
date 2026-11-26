@@ -5,6 +5,49 @@ All notable changes to Aperture Image Browser are documented here. The format fo
 
 ## [Unreleased]
 
+### Added
+- **Delete.** Right-click a photo or video (or several selected) and choose **Delete** to send
+  the files to the Recycle Bin. Aperture asks first; tick **Never ask again** to stop it asking,
+  and turn the question back on from the menu (☰), **Ask before deleting**. To delete for good,
+  hold `Shift` as you right-click and choose **Delete permanently…**: it always asks, and you
+  can't undo it. If Windows can't put a file in the Recycle Bin (one on a network drive, say),
+  it warns you before deleting it for good. Files that couldn't be deleted (in use by another
+  program, say) stay where they are, and you're told how many and why. Tags and notes stay, so
+  a file you restore from the Recycle Bin gets them back.
+- **Recent folders in Move to.** Once you've moved files, **Move to** offers the folders you
+  moved to most recently and most often, one click away. **Choose a folder…** at the bottom
+  opens the folder picker. The first time, Move to… opens the picker straight away.
+- **Repeat in quick view.** A video's controls have a repeat button, between the time and the
+  sound. With it on, a video starts again from the start when it ends. Aperture remembers it.
+- **A play button over a paused video.** In quick view, a video that isn't playing shows a large
+  play button in its middle. Click it, or anywhere on the video, to play. While it plays, nothing
+  covers it.
+- **File names on tiles.** A tile whose file name says more than its date (`beach.jpg`, say, not
+  `2026-11-14 18.36.12.jpg` or `IMG_20261114_183612.jpg`) shows the name on a line of its own,
+  above the caption. When any tile has that line, every tile gets the room for it, so the grid
+  stays even.
+- **Folders' paths and parents.** Hover over a folder in the folder pane to see where it is on
+  disk. Right-click any folder, subfolders too, and choose **Open containing folder** to open
+  its parent folder in File Explorer, with the folder selected.
+- **Folders of the same name told apart.** When two of a library's folders have the same name
+  ("Pictures" in your user folder and "Pictures" in Dropbox, say), each shows where it is after
+  its name: "(User profile)", "(Dropbox)", "(OneDrive - Contoso)", or its parent folder's name.
+  Move to's recent folders are told apart the same way.
+
+### Changed
+- **The toolbar fits a narrow window.** When the window is too narrow for the toolbar on one line
+  (on a small screen, or with Windows' display scaling turned up), its controls wrap onto more
+  lines instead of being hidden behind the search box. The search box becomes a small
+  magnifying-glass button until you click it (or press `/` or `Ctrl+F`). The window now has a
+  minimum width.
+
+### Fixed
+- **Newest first, really.** Photos and videos now sort by the date their captions show. Before,
+  anything without a photo's own date (videos, screenshots, downloaded pictures: much of what
+  Dropbox's Camera Uploads brings in) sorted by its file's time in UTC instead of local time.
+  So it landed hours away from where its date said, and near midnight in the wrong day's
+  section.
+
 ## [0.9.2] - 2026-11-15
 
 ### Added

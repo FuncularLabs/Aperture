@@ -230,6 +230,64 @@ public class FileDeleterTests
         Assert.Equal([DeleteOutcome.InUse, DeleteOutcome.AccessDenied], done.Select(d => d.Outcome));
     }
 
+    [Fact]
+    public void AFileWindowsCantFind_IsSaid_NotThrown()
+    {
+        // Given straight to Windows' delete (FileDeleter weeds such files out first), a path that isn't there is said of
+        // with what Windows said, and nothing is queued: no operation runs.
+        using var dir = new TempDir();
+
+        var run = new ShellFileOperation().Delete([dir.Combine("not-there.jpg")], recycle: false, IntPtr.Zero, CancellationToken.None);
+
+        var item = Assert.Single(run.Items);
+        Assert.NotNull(item.HResult);
+        Assert.True(item.HResult < 0);
+        Assert.False(item.Stopped);
+    }
+
+    [Fact]
+    public void AnOwnerWindow_IsGivenToWindows()
+    {
+        // Windows' own warning (it can't recycle a file) belongs to the window: a delete with an owner runs as one without.
+        Sta.Run(() =>
+        {
+            using var dir = new TempDir();
+            var a = dir.Combine("a.jpg");
+            File.WriteAllText(a, "x");
+            var window = new System.Windows.Window();
+            var owner = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            try
+            {
+                var done = FileDeleter.Delete([a], permanent: true, FileDeleter.Windows, owner, CancellationToken.None);
+
+                Assert.Equal(DeleteOutcome.Deleted, Assert.Single(done).Outcome);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void TheSinksOtherCallbacks_SayGoOn()
+    {
+        // Anything but S_OK from a progress sink's callback cancels Windows' operation: only PreDeleteItem may stop it.
+        var sink = new ShellFileOperation.ItemSink(@"C:.jpg", CancellationToken.None, null);
+
+        Assert.All(new[]
+        {
+            sink.StartOperations(), sink.FinishOperations(0), sink.PreRenameItem(0, null!, null), sink.PostRenameItem(0, null!, null, 0, null),
+            sink.PreMoveItem(0, null!, null!, null), sink.PostMoveItem(0, null!, null!, null, 0, null),
+            sink.PreCopyItem(0, null!, null!, null), sink.PostCopyItem(0, null!, null!, null, 0, null),
+            sink.PreNewItem(0, null!, null), sink.PostNewItem(0, null!, null, null, 0, 0, null),
+            sink.UpdateProgress(1, 1), sink.ResetTimer(), sink.PauseTimer(), sink.ResumeTimer(),
+            sink.PreDeleteItem(0, null!), sink.PostDeleteItem(0, null!, 5, null),
+        }, hr => Assert.Equal(0, hr));
+        Assert.Equal(5, sink.Said);
+        Assert.False(sink.Stopped);
+    }
+
     private sealed class RecordingShell(IShellDelete inner) : IShellDelete
     {
         public List<IReadOnlyList<string>> Asked { get; } = [];

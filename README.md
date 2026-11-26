@@ -39,8 +39,12 @@ on your machine — it never uploads anything or phones home.
   (unless another drive takes its letter meanwhile).
 - **Move to…** from a file's right-click menu moves it (or all of a selection) to another folder,
   with its tags and notes; it asks first when the folder is outside this library's folders.
-  Cut and Copy put the whole selection on the clipboard, for Explorer (in quick view and the
-  inspector pane, the item shown).
+  After the first move, it offers your recent and most-used folders, with **Choose a folder…**
+  for any other. Cut and Copy put the whole selection on the clipboard, for Explorer (in quick
+  view and the inspector pane, the item shown).
+- **Delete** from the right-click menu sends files to the Recycle Bin, asking first (until you
+  tick **Never ask again**; the menu's **Ask before deleting** turns it back on).
+  `Shift`+right-click shows **Delete permanently…**, which always asks. Tags and notes stay.
 - **Separate libraries.** Keep a *Work* and a *Personal* library (or more) that never see
   each other's folders, tags, or search results. They're listed under **LIBRARIES** in the
   folder pane: click one to switch to it, drag one to reorder the list. Each library has its
@@ -48,7 +52,8 @@ on your machine — it never uploads anything or phones home.
 - **One window.** Starting Aperture while it's already open brings the open window to the
   front (restored if it was minimized) instead of opening a second one.
 - **Instant, virtualized grid** with five zoom levels (`Ctrl`+wheel / `Ctrl`+`±`) and
-  square, center-cropped tiles.
+  square, center-cropped tiles, sorted by the date each caption shows. A file whose name says
+  more than its date shows the name on its tile too.
 - **Collapsible date sections** that auto-collapse older buckets, so you land on ~2
   screenfuls instead of scrolling forever; grouped by day, week, month or year to suit both the
   photos and the window's width.
@@ -61,14 +66,17 @@ on your machine — it never uploads anything or phones home.
 - **Quick view** (`Space` / `Enter` / double-click) — a full-screen quick-look with `←`/`→`
   paging and zoom (`Ctrl`+wheel at the pointer, `Ctrl`+`±`, `Ctrl`+`0` to fit; drag to look
   around a zoomed photo); right-click for the item's menu. Videos play in it: a video opens
-  paused, and `Space`, a click or the play button plays and pauses it; a seek bar and the time
-  show where it is. Mute and volume too (the first video plays muted; after that, each starts
-  with the sound you last left).
+  paused, with a play button in its middle, and `Space`, a click or the play button plays and
+  pauses it; a seek bar and the time show where it is. Repeat, mute and volume too (the first
+  video plays muted; after that, each starts with the sound and repeat you last left).
 - **Inspector pane** (dockable right or bottom) — large preview with zoom/pan, the item's
   tags & notes, and full EXIF/metadata.
 - **Video thumbnails** via the Windows shell; open anything in its default app.
 - **Keyboard-first, mouse-friendly.** Explorer-style arrow navigation, no modal dialogs on
-  the hot paths. Window size/position/monitor and the folder-pane width are remembered.
+  the hot paths. Window size/position/monitor and the folder-pane width are remembered. The
+  toolbar wraps onto more lines in a narrow window, its search a small button until wanted.
+- **Folder pane.** Hover a folder for its full path; right-click any folder for **Open
+  containing folder**. Two folders of one name show where each is ("Pictures (Dropbox)").
 
 ---
 

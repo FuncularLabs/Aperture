@@ -135,7 +135,7 @@ public class ContextMenuTests
     }
 
     [Fact]
-    public void QuickViewsMenu_CopiesAndCutsTheItemShown_AndHasNoMoveTo()
+    public void QuickViewsMenu_CopiesAndCutsTheItemShown_AndHasNoMoveToOrDelete()
     {
         Sta.Run(() =>
         {
@@ -146,6 +146,8 @@ public class ContextMenuTests
             Assert.Equal("Data.CopyShownFileCommand", PathOf(items.Single(i => i.Header as string == "Copy"), MenuItem.CommandProperty));
             Assert.Equal("Data.CutShownFileCommand", PathOf(items.Single(i => i.Header as string == "Cut"), MenuItem.CommandProperty));
             Assert.DoesNotContain(items, i => i.Header as string == "Move to…");
+            // 0.9.3 X9: nor Delete; deleting the item shown would need a next item (a question for Paul).
+            Assert.DoesNotContain(items, i => (i.Header as string)?.StartsWith("Delete", StringComparison.Ordinal) == true);
             // No keys shown: Ctrl+C / Ctrl+X act on the grid's selection, not the item shown (round 1, A-N4).
             Assert.All(items.Where(i => i.Header as string is "Copy" or "Cut"), i => Assert.True(string.IsNullOrEmpty(i.InputGestureText)));
             window.Close();

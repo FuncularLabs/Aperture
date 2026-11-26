@@ -137,7 +137,7 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
-    public async Task ASwitchWaitsForTheDelete_AndStopsWhatsLeft()
+    public async Task ASwitchWaitsForTheDelete()
     {
         using var f = new Fixture("a.jpg");
         using var hold = new ManualResetEventSlim();

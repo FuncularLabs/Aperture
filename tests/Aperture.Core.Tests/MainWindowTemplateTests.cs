@@ -475,6 +475,25 @@ public class MainWindowTemplateTests
     }
 
     [Fact]
+    public void TileLayoutsValues_AreInherited_AndReadAsSet()
+    {
+        Sta.Run(() =>
+        {
+            var parent = new StackPanel();
+            var child = new Border();
+            parent.Children.Add(child);
+
+            TileLayout.SetShowsName(parent, true);
+            TileLayout.SetSize(parent, 222);
+
+            Assert.True(TileLayout.GetShowsName(child)); // inherited: the tile template reads it from the grid
+            Assert.Equal(222, TileLayout.GetSize(child));
+            TileLayout.SetShowsName(parent, false);
+            Assert.False(TileLayout.GetShowsName(child));
+        });
+    }
+
+    [Fact]
     public void TheMenusSettings_HaveAskBeforeDeleting_BoundTwoWay()
     {
         // 0.9.3 item 3: where "Never ask again" is undone.
