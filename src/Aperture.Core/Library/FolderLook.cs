@@ -23,8 +23,9 @@ public enum FolderPresence
 }
 
 /// <summary>
-/// Whether a folder is there, gone, or out of reach (0.9.3 review round 5): Directory.Exists says false for all but the
-/// first, and Move to forgot a recent folder on a share that was only asleep. Told by the indexer's own look
+/// Whether a folder is there, gone, or out of reach (0.9.3 review round 5): Directory.Exists can't tell these apart (it
+/// says false for a folder gone and for one out of reach alike, and true for a link whose folder was deleted or whose drive
+/// is away), and Move to forgot a recent folder on a share that was only asleep. Told by the indexer's own look
 /// (<see cref="Indexer.Absence"/>), not a second copy of its rules (review round 6, R F-1: a folder whose folder above was
 /// renamed too; round 7, D-1: links). Blocks on a share that doesn't answer: call it off the UI thread.
 /// </summary>

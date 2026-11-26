@@ -136,7 +136,9 @@ public class QuickViewZoomTests
             Assert.True(v.Window.QuickLookWheel(-240, at, ModifierKeys.Control | ModifierKeys.Shift));
             Assert.Equal(1, v.Zoom.Zoom, 9);
 
-            // The window's own handler, as the mouse sends it: no Ctrl held, so nothing happens.
+            // The window's own handler, as the mouse sends it: no Ctrl held, so nothing happens. The keys held are the window's
+            // seam, not the keyboard's state now (a Ctrl held anywhere on the PC made it zoom: 0.9.3 review round 8).
+            v.Window.ModifiersNow = () => ModifierKeys.None;
             v.Area.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, 120) { RoutedEvent = UIElement.PreviewMouseWheelEvent });
             Assert.Equal(1, v.Zoom.Zoom);
         });

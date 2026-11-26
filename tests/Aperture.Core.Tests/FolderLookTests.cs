@@ -5,8 +5,9 @@ namespace Aperture.Core.Tests;
 
 /// <summary>
 /// Whether a folder is there, gone or out of reach (0.9.3 review round 5, R nit 2; round 6, R F-1): what Move to's recent
-/// folders are told by. Gone only where the nearest folder above it that's there can be listed, or a file stands in the
-/// path; nothing found up to a drive's or share's root is a drive or share away.
+/// folders are told by, the indexer's own look (round 7). Gone only where the nearest folder above it that's there can be
+/// listed, a file stands in the path, or it's a link to a folder deleted on a drive that's there (or a folder below one);
+/// nothing found up to a drive's or share's root is a drive or share away.
 /// </summary>
 public class FolderLookTests
 {
@@ -63,6 +64,25 @@ public class FolderLookTests
         Assert.Equal(FolderPresence.Gone, FolderLook.Of(link));
         Assert.Equal(FolderPresence.Gone, FolderLook.Of(link + Path.DirectorySeparatorChar)); // Windows follows the link then
         Assert.Equal(FolderPresence.Gone, FolderLook.Of(Path.Combine(link, "Paris")));
+    }
+
+    [Fact]
+    public void ALinkWhoseFoldersLookFails_IsOutOfReach()
+    {
+        // Review round 8 (lens R): a junction whose folder's look fails (a share dropping a call) can't be told, though the
+        // folder was deleted: the look says so, not gone.
+        using var d = new TempDir();
+        var target = d.Combine("elsewhere", "Trips");
+        Directory.CreateDirectory(target);
+        var link = d.Combine("Trips");
+        Junction.Create(link, target);
+        Directory.Delete(target);
+
+        Assert.Equal(FolderPresence.OutOfReach, FolderLook.Of(link, at =>
+            at.Contains(@"\elsewhere", StringComparison.OrdinalIgnoreCase)
+                ? throw new IOException("The semaphore timeout period has expired.")
+                : File.GetAttributes(at)));
+        Assert.Equal(FolderPresence.Gone, FolderLook.Of(link)); // as it is, looked at
     }
 
     [Fact]

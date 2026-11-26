@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -391,6 +392,44 @@ public class ToolbarLayoutTests
             v.Resize(width - 100);
             Assert.True(v.Search.IsVisible);
             Assert.Equal(Math.Max(200, v.Search.ActualWidth), panel.Width);
+        }, tags: ["beach"]);
+    }
+
+    [Fact]
+    public void TheQuickPicks_FollowTheBox_WhenTheBarLaysOutAgain()
+    {
+        // Review round 8, D-1 (T3): with the picks open, a bar laid out again (the window resized, the box narrower) places
+        // them again under the box (a popup doesn't follow its target by itself); with them closed, it leaves them be.
+        WithWindow(1280, v =>
+        {
+            var popup = (Popup)v.Window.FindName("QuickPicksPopup");
+            var placed = 0;
+            var offset = DependencyPropertyDescriptor.FromProperty(Popup.HorizontalOffsetProperty, typeof(Popup));
+            EventHandler counted = (_, _) => placed++;
+            offset.AddValueChanged(popup, counted);
+            try
+            {
+                v.Window.SearchKey(Key.F, ModifierKeys.Control);
+                v.Window.SearchFocused = () => true; // held (see the class's note)
+                v.Vm.OpenQuickPicks();
+                Settle();
+                Assert.True(v.Vm.QuickPicksOpen);
+
+                placed = 0;
+                v.Resize(1000);
+                Assert.True(v.Vm.QuickPicksOpen, "the picks closed as the window was resized");
+                Assert.True(placed > 0, "the picks weren't placed again under the box");
+
+                v.Vm.CloseQuickPicks();
+                Settle();
+                placed = 0;
+                v.Resize(1280);
+                Assert.Equal(0, placed);
+            }
+            finally
+            {
+                offset.RemoveValueChanged(popup, counted);
+            }
         }, tags: ["beach"]);
     }
 
