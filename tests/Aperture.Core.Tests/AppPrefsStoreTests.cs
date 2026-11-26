@@ -21,6 +21,50 @@ public class AppPrefsStoreTests
     }
 
     [Fact]
+    public void EverySpellingTheLoadKeeps_OfAFolderThatsThere_IsFoundThere()
+    {
+        // Review round 20, lens D's house test: spellings of a folder that's there (every prefix, / for \, a doubled
+        // separator, a . or .., a trailing separator, dot or space, the root without its separator): whatever the load
+        // keeps reads as there, never "can't be reached" for good. Rounds 13–20 found one such spelling a round.
+        using var dir = new TempDir();
+        var real = Path.GetFullPath(dir.Combine("Photos", "Trips"));
+        Directory.CreateDirectory(real);
+        var kept = new List<string>();
+        foreach (var spelling in Spellings(real).Distinct())
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(new { moveDestinations = new[] { new { path = spelling, uses = 1, lastUsed = T } } });
+            kept.AddRange(Load(json).MoveDestinations.Select(d => d.Path));
+        }
+
+        Assert.Contains(real, kept);
+        Assert.All(kept, p => Assert.Equal(Aperture.Core.Library.FolderPresence.There, Aperture.Core.Library.FolderLook.Of(p)));
+    }
+
+    private static IEnumerable<string> Spellings(string real)
+    {
+        var drive = real[..2]; // "C:"
+        var rest = real[3..];  // below the drive's root
+        string[] bodies =
+        [
+            drive + @"\" + rest,
+            drive + "/" + rest.Replace('\\', '/'),
+            drive + @"\" + rest.Replace(@"\Photos\", @"\Photos\\"),
+            drive + @"\\" + rest,
+            drive + @"\" + rest + @"\",
+            drive + @"\" + rest + @"\\",
+            drive + @"\" + rest.Replace(@"\Trips", @"\.\Trips"),
+            drive + @"\" + rest.Replace(@"\Trips", @"\Trips\..\Trips"),
+            drive + @"\" + rest + ".",
+            drive + @"\" + rest + " ",
+            drive + rest,
+        ];
+        string[] prefixes = ["", @"\\?\", @"\\.\", @"\??\", "//?/", "//./", @"\\?\GLOBALROOT\"];
+        foreach (var prefix in prefixes)
+            foreach (var body in bodies)
+                yield return prefix + body;
+    }
+
+    [Fact]
     public void TheDefault_AsksBeforeDeleting_AndHasNoHistory()
     {
         Assert.True(AppPrefs.Default.AskBeforeDeleting);
@@ -39,6 +83,26 @@ public class AppPrefsStoreTests
         var read = new AppPrefsStore(path).Current;
         Assert.False(read.AskBeforeDeleting);
         Assert.Equal(prefs.MoveDestinations, read.MoveDestinations);
+    }
+
+    [Fact]
+    public void WhatAMoveRecords_IsKept_AcrossALaunch()
+    {
+        // Review round 20: the load keeps only the form Aperture writes a recent folder in; what a move records (the folder
+        // picked, as Windows reads it: GetFullPath, with the history's trim) must always be that form, a drive's and a
+        // share's, roots and all, or a launch would lose it.
+        using var dir = new TempDir();
+        var path = dir.Combine(AppPrefsStore.FileName);
+        string[] picked = [dir.Combine("Trips 2025", "Paris"), dir.Path, @"D:\", @"\\nas\photos", @"\\nas\photos\Trips~2024\Rome"];
+        var store = new AppPrefsStore(path);
+        var now = T;
+        foreach (var folder in picked)
+            store.Update(p => p with { MoveDestinations = Aperture.Core.Library.MoveHistory.Record(p.MoveDestinations, Path.GetFullPath(folder), now++) });
+
+        var read = new AppPrefsStore(path).Current;
+
+        Assert.Equal(picked.Select(f => Path.TrimEndingDirectorySeparator(Path.GetFullPath(f))).Reverse(),
+            read.MoveDestinations.Select(d => d.Path));
     }
 
     [Theory]
@@ -127,25 +191,33 @@ public class AppPrefsStoreTests
               {"path": "\\\\?\\UNC\\server\\share\\\\Trips", "uses": 2, "lastUsed": {{T}}},
               {"path": "\\\\?\\UNC\\server\\\\share\\Trips", "uses": 2, "lastUsed": {{T}}},
               {"path": "\\\\.\\C:\\Trips.", "uses": 2, "lastUsed": {{T}}},
-              {"path": "\\\\.\\C:\\Photos/Trips", "uses": 1, "lastUsed": {{T - 12}}}
+              {"path": "\\\\.\\C:\\Photos/Trips", "uses": 1, "lastUsed": {{T - 12}}},
+              {"path": "\\\\?\\UNC\\server/share\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\UNC\\\\server\\share\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\C:/Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\nas", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\nas\\", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\\\nas\\photos\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\C:", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\.\\C:", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Photos\\\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "1:\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "D:\\", "uses": 1, "lastUsed": {{T - 13}}},
+              {"path": "\\\\nas\\photos", "uses": 1, "lastUsed": {{T - 14}}},
+              {"path": "\\\\nas\\photos\\Trips 2025", "uses": 1, "lastUsed": {{T - 15}}}
             ]}
             """);
 
         Assert.False(read.AskBeforeDeleting);
-        // A sound entry with an extra key .NET can't read keeps what it can: that key passes alone, as at the top. A name
-        // Windows doesn't allow (<, *, ?, ") is dropped (review round 14, R-3); a long path's \\?\ keeps its ?.
-        // A path written with forward slashes is split on them too: kept (review round 15, R F-2).
-        // A share's server and share names are names too: a * or ? in them is dropped (review round 15, D F3), however the
-        // share is spelt (\\.\UNC\, \??\UNC\: review round 16, R F-1). A name longer than any volume takes (255) is dropped
-        // (review round 16, R F-2). So is a path Windows reads as another (a trailing dot or space, a . or .. in it), which
-        // Move to would refuse at every use, with no way to drop it (review round 17, D F-1). In the spellings Windows takes
-        // as written (\\?\, \??\), a . or .. name or a / in a name is refused, not read as another: dropped too; a trailing
-        // dot there is a name's own, kept (review round 18, D F-2); so is an empty name inside (a doubled separator), but
-        // for a trailing separator (review round 19, R N-1). A \\.\ path is read, not taken as written: its trailing dot is
-        // read as another (dropped), its / is a separator (kept).
-        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long", "C:/Photos/Trips", @"\\?\UNC\server\share\Kept", @"\\.\C:\Dot",
-                @"\\.\UNC\server\share\Kept", @"C:\" + new string('b', 255), @"\\?\C:\Trips.", @"\??\C:\Trips.", @"\\?\C:\Trips",
-                @"\\.\C:\Photos/Trips"],
+        // A sound entry with an extra key .NET can't read keeps what it can: that key passes alone, as at the top. Kept, of
+        // the paths: only the form Aperture writes a recent folder in (R5; review round 20): a drive's path or a share's,
+        // backslashes alone, each name one Windows takes as written (not empty, no character it doesn't allow, at most 255,
+        // not ending in a dot or a space). Every other spelling is dropped as it's read: \\?\, \\.\, \??\ (however their
+        // roots are spelt), a /, a doubled separator, a . or .., a server with no share, a drive with no root folder (rounds
+        // 13–20 found Windows refusing one after another, kept and read "can't be reached" for good).
+        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"C:\" + new string('b', 255), @"D:\", @"\\nas\photos",
+                @"\\nas\photos\Trips 2025"],
             read.MoveDestinations.Select(d => d.Path));
     }
 
@@ -193,13 +265,15 @@ public class AppPrefsStoreTests
                 new { path = Deep(12_000), uses = 1, lastUsed = T },
                 new { path = Deep(1_001), uses = 1, lastUsed = T },
                 new { path = Deep(1_000), uses = 1, lastUsed = T - 1 },
-                new { path = Deep(1_001, "/"), uses = 1, lastUsed = T },  // written with / (review round 18, R F-3)
-                new { path = Deep(1_000, "/"), uses = 1, lastUsed = T - 2 },
-                new { path = Deep(1_000, @"\\"), uses = 1, lastUsed = T - 3 }, // doubled separators: still 1,000 folders (review round 18, D F-3)
+                new { path = Deep(1_001, "/"), uses = 1, lastUsed = T },  // written with /, or doubled: not the form Aperture
+                new { path = Deep(1_000, "/"), uses = 1, lastUsed = T - 2 }, // writes, so dropped however deep (review round 20)
+                new { path = Deep(1_000, @"\\"), uses = 1, lastUsed = T - 3 },
+                new { path = @"\\nas\photos\" + string.Join(@"\", Enumerable.Repeat("a", 1_000)), uses = 1, lastUsed = T - 4 }, // a share's: 1,000 below it
+                new { path = @"\\nas\photos\" + string.Join(@"\", Enumerable.Repeat("a", 1_001)), uses = 1, lastUsed = T },
             },
         });
 
-        Assert.Equal([Deep(1_000), Deep(1_000, "/"), Deep(1_000, @"\\")], Load(json).MoveDestinations.Select(d => d.Path));
+        Assert.Equal([Deep(1_000), @"\\nas\photos\" + string.Join(@"\", Enumerable.Repeat("a", 1_000))], Load(json).MoveDestinations.Select(d => d.Path));
     }
 
     // A path of exactly n characters on C:, its names 200 characters each but the last (at most 255).
