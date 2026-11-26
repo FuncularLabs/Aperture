@@ -49,14 +49,17 @@ public sealed class ShellFileOperation : IShellDelete
             var results = new List<ShellItemResult>(paths.Count);
             foreach (var path in paths)
             {
+                // Windows' delete can't read a path with \\?\ on it (one in a library folder added as the picker gives a
+                // long one: review round 25, R F-1): it's given the path without, and what it says is said of the path given.
+                var given = FileMoves.WithoutPrefix(path);
                 var id = ShellItemId;
-                var made = SHCreateItemFromParsingName(path, IntPtr.Zero, ref id, out var item);
+                var made = SHCreateItemFromParsingName(given, IntPtr.Zero, ref id, out var item);
                 if (made < 0 || item is null)
                 {
                     results.Add(new ShellItemResult(path, made, false)); // not given to Windows: what stopped it is said
                     continue;
                 }
-                if (!IsTheFileAt(item, path))
+                if (!IsTheFileAt(item, given))
                 {
                     Marshal.ReleaseComObject(item);
                     results.Add(new ShellItemResult(path, null, false, ReadAsAnother: true)); // not given to Windows

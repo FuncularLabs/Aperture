@@ -573,10 +573,71 @@ public class LibraryServiceDeleteTests
         var request = new DeleteRequest(f.Photos.Combine("a.jpg"),
             [.. f.Rows.Where(r => r.Item.RootId == f.Root.Id && r.Item.FileName == "a.jpg").Select(r => new ItemKey(r.Item.RootId, r.Item.RelPath))]);
         using (HoldTheLibrary(f.Library))
+        {
             await f.Library.DeleteFilesAsync([request], permanent: true, new FakeShell(), IntPtr.Zero);
+
+            // Read as counted (review round 25, R F-2): the other folder's a.jpg is shown while the delete keeps its own out.
+            Assert.Contains(f.Rows, r => r.Item.RootId == twin.Id && r.Item.FileName == "a.jpg");
+            Assert.DoesNotContain(f.Rows, r => r.Item.RootId == f.Root.Id && r.Item.FileName == "a.jpg");
+        }
 
         Assert.Equal(first - 1, f.Library.CountForRoot(f.Root.Id));
         Assert.Equal(second, f.Library.CountForRoot(twin.Id));
+    }
+
+    [Fact]
+    public async Task ABusyDeleteOfAFileInTwoFolders_KeepsBothItsRowsOut_AndUncounted()
+    {
+        // Review round 25, D-1: since revision 27 a busy delete keeps rows out, not a path; a file in two of the library's
+        // folders (one inside the other) has a row in each, and each is kept out of the reads and the counts (keeping out
+        // the first alone left a ghost tile and Trips' count one high until the retry got through).
+        using var f = new Fixture(Path.Combine("Trips", "t.jpg"), "a.jpg");
+        var trips = f.Library.AddRoot(f.Photos.Combine("Trips"), "Trips");
+        f.Library.IndexRoot(trips);
+        var request = new DeleteRequest(f.Photos.Combine("Trips", "t.jpg"), f.Request("t.jpg").Rows);
+        Assert.Equal(2, request.Rows.Count);
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5); // no retry within the test
+        using (HoldTheLibrary(f.Library))
+        {
+            var result = await f.Library.DeleteFilesAsync([request], permanent: true, new FakeShell(), IntPtr.Zero);
+
+            Assert.False(result.RowsRemoved);
+            Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome);
+            Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "t.jpg"); // neither folder shows it
+            Assert.Equal(0, f.Library.CountForRoot(trips.Id));
+            Assert.Equal(1, f.Library.CountForRoot(f.Root.Id)); // a.jpg alone
+        }
+    }
+
+    [Fact]
+    public async Task ABusyDelete_WhoseFileGoesOutOfReachAfterWindows_KeepsItsRowShown()
+    {
+        // Review round 25, D-1: a row is kept out only where its own file is gone; one whose drive went just after Windows
+        // deleted the file (out of reach, not known gone) keeps its row shown, as it keeps its row when the library is free.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        var path = f.Photos.Combine("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5);
+        var looksAtTheFile = 0;
+        var away = false;
+        f.Library.ReadAttributes = p =>
+        {
+            if (Volatile.Read(ref away) && p.StartsWith(f.Photos.Path, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The network path was not found.");
+            if (string.Equals(p, path, StringComparison.OrdinalIgnoreCase) && Interlocked.Increment(ref looksAtTheFile) == 2)
+                Volatile.Write(ref away, true); // the look after Windows finds it gone; then its drive goes
+            return File.GetAttributes(p);
+        };
+        using (HoldTheLibrary(f.Library))
+        {
+            var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+
+            Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome);
+            Assert.False(result.RowsRemoved);
+            Volatile.Write(ref away, false);
+            Assert.Contains(f.Rows, r => r.Item.FileName == "a.jpg"); // not kept out: not known gone
+        }
     }
 
     [Fact]

@@ -131,20 +131,27 @@ public class RealPlayerTests
             playback.Show(clip);
             Assert.True(pump(() => playback.IsReady), "the sample clip didn't open");
             playback.Toggle();
+            var ended = false;
+            player.Ended += (_, _) => ended = true;
             playback.Seek(playback.DurationSeconds - 0.3);
 
+            // Started over: once seen after the end, it stays seen (review round 25, D-2: the wait reads its check again as
+            // it returns, and a position read true a moment before could read false then, around the restart).
+            var startedOver = false;
             Assert.True(pump(() =>
             {
                 playback.Tick();
-                return player.Position < TimeSpan.FromSeconds(1) && playback.PositionSeconds < 1;
+                startedOver |= ended && player.Position < TimeSpan.FromSeconds(1) && playback.PositionSeconds < 1;
+                return startedOver;
             }), "it didn't start over");
             // Played on from the start, as far as the player goes (review round 24, D-3: a fixed 800 ms wait flaked once
-            // in seven runs under load): one stuck at the start never gets there.
+            // in seven runs under load): one stuck at the start never gets there, and one stuck at its end isn't this.
             Assert.True(pump(() =>
             {
                 playback.Tick();
                 return player.Position > TimeSpan.FromSeconds(0.4);
             }), $"it didn't play on from the start: {player.Position}");
+            Assert.True(player.Position < TimeSpan.FromSeconds(2), $"it isn't playing on from the start: {player.Position}");
             Assert.True(playback.IsPlaying);
             playback.Leave();
         });

@@ -378,6 +378,27 @@ public class FileDeleterTests
     }
 
     [Fact]
+    public void AFileInAFolderAddedInTheLongPathSpelling_IsDeleted()
+    {
+        // Review round 25, R F-1: a library folder added as the picker gives one of 260 characters or more (\\?\D:\…,
+        // kept so: GetFullPath leaves the prefix on) gave its files' paths to Windows' delete with the prefix, which it
+        // can't read: nothing in it could be deleted ("couldn't be deleted"). It's given the path without the prefix.
+        using var dir = new TempDir();
+        var a = dir.Combine("a.jpg");
+        var b = dir.Combine("b.jpg");
+        File.WriteAllText(a, "x");
+        File.WriteAllText(b, "x");
+
+        var done = FileDeleter.Delete([@"\\?\" + a], permanent: true, FileDeleter.Windows, IntPtr.Zero, CancellationToken.None);
+        var run = new ShellFileOperation().Delete([@"\\?\" + b], recycle: false, IntPtr.Zero, CancellationToken.None);
+
+        Assert.Equal(DeleteOutcome.Deleted, Assert.Single(done).Outcome);
+        Assert.False(File.Exists(a));
+        Assert.Equal(@"\\?\" + b, Assert.Single(run.Items).Path); // said of the path as given
+        Assert.False(File.Exists(b));
+    }
+
+    [Fact]
     public void WhatWindowsDeleteReadsAsAnother_IsSaidSo()
     {
         // Review round 22, R-1: an item Windows' delete wasn't given, its path read as another file's, is said as a name read
