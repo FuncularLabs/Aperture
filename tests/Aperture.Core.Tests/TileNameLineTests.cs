@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows.Threading;
 using Aperture.App.Services;
 using Aperture.App.ViewModels;
@@ -109,6 +110,52 @@ public class TileNameLineTests
             Assert.Equal("beach.jpg", beach.NameLine);
             Assert.True(vm.TilesShowNames);
         }, format: format);
+    }
+
+    [Fact]
+    public void ACaptionTheCalendarCantShow_StillBuildsTheGrid()
+    {
+        // Review round 13, R F-1: a calendar that can't show the date (Arabic (Saudi Arabia)'s Um Al-Qura covers 1900–2077:
+        // a scan dated 1890) throws ArgumentOutOfRangeException, not FormatException, as the caption is formed. Whatever it
+        // throws, the caption is empty, as 0.9.2's binding showed it, and the grid builds (sorted by name: no date sections).
+        Sta.Run(() =>
+        {
+            var culture = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = new CultureInfo("ar-SA");
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                using var data = new TempDir();
+                using var photos = new TempDir();
+                TestImages.Write(photos.Combine("beach.jpg"), 16, 12);
+                File.SetLastWriteTimeUtc(photos.Combine("beach.jpg"), new DateTime(1890, 6, 1, 12, 0, 0, DateTimeKind.Utc));
+                var library = new LibraryService(data.Path);
+                library.Settings.Update(s =>
+                {
+                    s.SortPreset = "Name (A–Z)";
+                    s.GroupByDate = false;
+                });
+                library.IndexRoot(library.AddRoot(photos.Path, "Photos"));
+                var vm = new MainViewModel(library, new ThumbnailService(library));
+                try
+                {
+                    List<TileVm> Tiles() => vm.ItemsView?.Cast<object>().OfType<TileVm>().ToList() ?? [];
+                    Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView && Tiles().Count == 1, Wait));
+                    var beach = Tiles().Single();
+                    Assert.Equal("", beach.Caption);
+                    Assert.Equal("beach.jpg", beach.NameLine);
+                }
+                finally
+                {
+                    vm.PrepareForClose();
+                    library.ShutdownAsync().GetAwaiter().GetResult();
+                }
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
+        });
     }
 
     [Fact]

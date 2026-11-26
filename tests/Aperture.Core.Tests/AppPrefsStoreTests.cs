@@ -76,6 +76,36 @@ public class AppPrefsStoreTests
         Assert.Equal([@"C:\Good", @"C:\Also good"], read.MoveDestinations.Select(d => d.Path));
     }
 
+    [Fact]
+    public void AKeyOrAPathDotNetCantRead_IsDroppedAlone()
+    {
+        // Review round 13, R F-2: JSON allows half a surrogate pair escaped (\ud800), which .NET can't read as a string: as
+        // a path or as a key, it threw out of the store at every read (every tile's menu, every delete). It's dropped as
+        // any bad entry is; so is a path holding a character Windows doesn't allow in one (a NUL, say).
+        var read = Load($$"""
+            {"askBeforeDeleting": false, "x\ud800": 1, "moveDestinations": [
+              {"path": "C:\\Good", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Trips\ud800", "uses": 2, "lastUsed": {{T}}},
+              {"pa\ud800th": "C:\\Key", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\x\u0000y", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\a|b", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Also good", "uses": 1, "lastUsed": {{T - 1}}},
+              {"path": "C:\\Sound", "uses": 1, "lastUsed": {{T - 2}}, "x\ud800": 1}
+            ]}
+            """);
+
+        Assert.False(read.AskBeforeDeleting);
+        // A sound entry with an extra key .NET can't read keeps what it can: that key passes alone, as at the top.
+        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound"], read.MoveDestinations.Select(d => d.Path));
+    }
+
+    [Fact]
+    public void ATopLevelKeyDotNetCantRead_LeavesTheRest()
+    {
+        var read = Load("""{"\ud800": true, "askBeforeDeleting": false}""");
+        Assert.False(read.AskBeforeDeleting);
+    }
+
     [Theory]
     [InlineData("Photos")]
     [InlineData("C:Photos")]

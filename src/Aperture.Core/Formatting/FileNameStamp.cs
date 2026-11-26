@@ -32,12 +32,15 @@ public static partial class FileNameStamp
     /// in it is a camera's word (<see cref="Boilerplate"/>; <see cref="AfterAStamp"/> only in a name with a stamp or a
     /// counter), or a single Latin letter beside a digit, or one separator from one (the T of an ISO stamp, the E of an
     /// iPhone edit, DJI's _D); digits (the
-    /// stamp, a counter) and separators say nothing. A name with no letters at all is a stamp or a counter.
+    /// stamp, a counter) and separators say nothing. A name with digits and no letters is a stamp or a counter; one with
+    /// neither but something else (🎂, ★★★, #) is a name (review round 13, R N-1).
     /// </summary>
     public static bool IsJustAStamp(string fileName)
     {
         var name = Path.GetFileNameWithoutExtension(fileName ?? "");
         var hasDigits = name.Any(char.IsAsciiDigit);
+        if (!hasDigits && !Letters().IsMatch(name) && name.Any(c => c is not ('_' or '-' or '.' or ' ')))
+            return false;
         foreach (Match run in Letters().Matches(name))
         {
             var word = run.Value;

@@ -93,9 +93,11 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
         FileNameStamp.IsJustAStamp(FileName) || Caption.Contains(FileName, StringComparison.OrdinalIgnoreCase) ? "" : FileName;
 
     /// <summary>
-    /// Caption rendered from the user's tokenized format string. A format .NET can't read (`{date:H}`, a quote left open)
-    /// is an empty caption, as the template's binding showed it in 0.9.2: never thrown, as the name line reads it in code
-    /// (0.9.3 review round 12, D-1: the grid's build failed, and Aperture with it, at every launch).
+    /// Caption rendered from the user's tokenized format string. One that can't be formed (a format .NET can't read,
+    /// `{date:H}` or a quote left open; a date the PC's calendar can't show, 1890 in Arabic (Saudi Arabia)'s) is an empty
+    /// caption, whatever it throws, as the template's binding showed it in 0.9.2: never thrown, as the name line reads it in
+    /// code (0.9.3 review round 12, D-1: the grid's build failed, and Aperture with it, at every launch; round 13: not one
+    /// exception, the class).
     /// </summary>
     public string Caption
     {
@@ -105,7 +107,7 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
             {
                 return CaptionFormatter.Format(_captionFormat, Item, Row.RootAlias);
             }
-            catch (FormatException)
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
                 return "";
             }

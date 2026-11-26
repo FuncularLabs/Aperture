@@ -77,6 +77,9 @@ public class FileNameStampTests
     [InlineData("IMG_20261114_183612_Grandma.jpg")]
     [InlineData("Lunch at Joe's.jpg")]
     [InlineData("IMG_A.jpg")]                               // a letter one separator from no digit (review round 6, D F3)
+    [InlineData("🎂.jpg")]                                  // no letters, no digits, but something: a name (round 13, R N-1)
+    [InlineData("★★★.png")]
+    [InlineData("#.jpg")]
     [InlineData("東京.jpg")]                                // not Latin: still a name
     [InlineData("猫.jpg")]                                  // one letter, but not a stray Latin one
     [InlineData("猫1.jpg")]                                 // …nor beside a digit (review round 4, D nit 3e)

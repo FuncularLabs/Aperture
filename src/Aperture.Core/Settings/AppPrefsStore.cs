@@ -78,13 +78,16 @@ public sealed class AppPrefsStore
             IReadOnlyList<MoveDestinationUse> destinations = [];
             foreach (var property in doc.RootElement.EnumerateObject())
             {
-                // One value at a time, any case: what's there and of the right kind is kept, the rest is the default.
-                if (string.Equals(property.Name, "askBeforeDeleting", StringComparison.OrdinalIgnoreCase))
+                // One value at a time, any case: what's there and of the right kind is kept, the rest is the default. A key
+                // JSON allows and .NET can't read (half a surrogate pair, escaped) is passed over alone (review round 13, R F-2).
+                if (!TryName(property, out var name))
+                    continue;
+                if (string.Equals(name, "askBeforeDeleting", StringComparison.OrdinalIgnoreCase))
                 {
                     if (property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
                         ask = property.Value.GetBoolean();
                 }
-                else if (string.Equals(property.Name, "moveDestinations", StringComparison.OrdinalIgnoreCase)
+                else if (string.Equals(name, "moveDestinations", StringComparison.OrdinalIgnoreCase)
                          && property.Value.ValueKind == JsonValueKind.Array)
                 {
                     destinations = Destinations(property.Value);
@@ -99,8 +102,38 @@ public sealed class AppPrefsStore
         }
     }
 
+    // A string, unless it's one .NET can't read (half a surrogate pair, escaped): then none.
+    private static string? TryString(JsonElement value)
+    {
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    // A property's name, unless it's one .NET can't read as a string (half a surrogate pair, escaped).
+    private static bool TryName(JsonProperty property, out string name)
+    {
+        try
+        {
+            name = property.Name;
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            name = "";
+            return false;
+        }
+    }
+
     // Each entry that's sound, merged as the history merges them (case twins one folder), the newest kept; a path that
-    // isn't fully qualified would be read against whatever folder the process is in, so it's dropped.
+    // isn't fully qualified would be read against whatever folder the process is in, so it's dropped, as is one holding a
+    // character Windows doesn't allow in a path (a NUL), or a path .NET can't read; a key it can't read passes alone, as at
+    // the top (review round 13, R F-2).
     private static IReadOnlyList<MoveDestinationUse> Destinations(JsonElement array)
     {
         var entries = new List<MoveDestinationUse>();
@@ -113,16 +146,19 @@ public sealed class AppPrefsStore
             long? last = null;
             foreach (var p in entry.EnumerateObject())
             {
-                if (string.Equals(p.Name, "path", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
-                    path = p.Value.GetString();
-                else if (string.Equals(p.Name, "uses", StringComparison.OrdinalIgnoreCase)
+                if (!TryName(p, out var name))
+                    continue; // a key .NET can't read passes alone, as at the top (a path's can't be read, so there's no path)
+                if (string.Equals(name, "path", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                    path = TryString(p.Value);
+                else if (string.Equals(name, "uses", StringComparison.OrdinalIgnoreCase)
                          && p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var u))
                     uses = u;
-                else if (string.Equals(p.Name, "lastUsed", StringComparison.OrdinalIgnoreCase)
+                else if (string.Equals(name, "lastUsed", StringComparison.OrdinalIgnoreCase)
                          && p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt64(out var t))
                     last = t;
             }
-            if (string.IsNullOrWhiteSpace(path) || uses is not > 0 || last is not >= 0 || !IsFullyQualified(path))
+            if (string.IsNullOrWhiteSpace(path) || uses is not > 0 || last is not >= 0
+                || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !IsFullyQualified(path))
                 continue;
             entries.Add(new MoveDestinationUse(path, uses.Value, last.Value));
         }

@@ -125,10 +125,17 @@ public class FolderNavTests
         {
             using var f = new Fixture();
             var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            var looked = false;
+            f.Vm.FolderIsThere = path =>
+            {
+                Volatile.Write(ref looked, true);
+                return Directory.Exists(path);
+            };
             f.Vm.PrepareForClose();
 
             f.Vm.OpenFolderLocationCommand.Execute(top);
-            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+            Assert.True(Sta.PumpUntil(() => Volatile.Read(ref looked), Wait), "not looked at"); // the look ran (round 13, R N-2)
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300)); // and what follows it
 
             Assert.Empty(f.Shown);
         });
@@ -143,14 +150,17 @@ public class FolderNavTests
             using var f = new Fixture();
             var top = f.Top(f.Disk.Combine("A", "Pictures"));
             var ui = Dispatcher.CurrentDispatcher;
+            var looked = false;
             f.Vm.FolderIsThere = path =>
             {
                 ui.Invoke(f.Vm.PrepareForClose);
+                Volatile.Write(ref looked, true);
                 return Directory.Exists(path);
             };
 
             f.Vm.OpenFolderLocationCommand.Execute(top);
-            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+            Assert.True(Sta.PumpUntil(() => Volatile.Read(ref looked), Wait), "not looked at"); // the look ran (round 13, R N-2)
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300)); // and what follows it
 
             Assert.Empty(f.Shown);
         });

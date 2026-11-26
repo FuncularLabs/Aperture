@@ -54,6 +54,13 @@ public class FolderLabelsTests
     [InlineData(@"C:\Users\Paul\Box\Pictures", "Box")]
     [InlineData(@"D:\Photos\Box\Pictures", "Box")] // a folder named Box away from the profile: just its parent's name
     [InlineData(@"D:\Archive\My Drive\Pictures", "My Drive")] // "My Drive" is Google's only at a drive's root
+    // Two levels down, where the folder above isn't the cloud's: the cloud's name, not the parent's (review round 13, D F-2).
+    [InlineData(@"C:\Users\Paul\Dropbox (Funcular)\Family\Pictures", "Dropbox (Funcular)")]
+    [InlineData(@"C:\Users\Paul\OneDrive\Family\Pictures", "OneDrive")]
+    [InlineData(@"C:\Users\Paul\OneDrive - Contoso\Family\Pictures", "OneDrive - Contoso")]
+    [InlineData(@"C:\Users\Paul\Google Drive\Family\Pictures", "Google Drive")]
+    [InlineData(@"C:\Users\Paul\Box\Family\Pictures", "Box")]
+    [InlineData(@"D:\Dropbox\Family\Pictures", "Dropbox")]
     public void TheCloudFolder_ByItsName(string path, string label)
     {
         Assert.Equal(["User profile", label], Labels(Paul, ("Pictures", @"C:\Users\Paul\Pictures"), ("Pictures", path)));
