@@ -108,7 +108,11 @@ public class AppPrefsStoreTests
               {"path": "\\??\\UNC\\se*ver\\share\\x", "uses": 2, "lastUsed": {{T}}},
               {"path": "\\\\.\\UNC\\server\\share\\Kept", "uses": 1, "lastUsed": {{T - 7}}},
               {"path": "C:\\{{new string('a', 256)}}\\Trips", "uses": 2, "lastUsed": {{T}}},
-              {"path": "C:\\{{new string('b', 255)}}", "uses": 1, "lastUsed": {{T - 8}}}
+              {"path": "C:\\{{new string('b', 255)}}", "uses": 1, "lastUsed": {{T - 8}}},
+              {"path": "C:\\Trips.", "uses": 1000, "lastUsed": {{T}}},
+              {"path": "C:\\Trips ", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Photos\\..\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Trips\\.", "uses": 2, "lastUsed": {{T}}}
             ]}
             """);
 
@@ -118,7 +122,8 @@ public class AppPrefsStoreTests
         // A path written with forward slashes is split on them too: kept (review round 15, R F-2).
         // A share's server and share names are names too: a * or ? in them is dropped (review round 15, D F3), however the
         // share is spelt (\\.\UNC\, \??\UNC\: review round 16, R F-1). A name longer than any volume takes (255) is dropped
-        // (review round 16, R F-2).
+        // (review round 16, R F-2). So is a path Windows reads as another (a trailing dot or space, a . or .. in it), which
+        // Move to would refuse at every use, with no way to drop it (review round 17, D F-1).
         Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long", "C:/Photos/Trips", @"\\?\UNC\server\share\Kept", @"\\.\C:\Dot",
                 @"\\.\UNC\server\share\Kept", @"C:\" + new string('b', 255)],
             read.MoveDestinations.Select(d => d.Path));
@@ -152,6 +157,26 @@ public class AppPrefsStoreTests
             moveDestinations = new[] { new { path = at, uses = 1, lastUsed = T }, new { path = under, uses = 1, lastUsed = T - 1 } },
         });
         Assert.Equal([under], Load(edge).MoveDestinations.Select(d => d.Path));
+    }
+
+    [Fact]
+    public void APathDeeperThanTheLookClimbs_IsDropped()
+    {
+        // Review round 17, R F-1: a recent folder thousands of folders deep (a hand edit) passed every rule, and the look
+        // at it climbed a level a call: minutes with Move to and Delete held, then a stack overflow past ~9,300 levels, at
+        // every click. A path more than 1,000 folders deep is dropped as it's read (no picker gives one near it).
+        string Deep(int levels) => @"C:\" + string.Join(@"\", Enumerable.Repeat("a", levels));
+        var json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            moveDestinations = new[]
+            {
+                new { path = Deep(12_000), uses = 1, lastUsed = T },
+                new { path = Deep(1_001), uses = 1, lastUsed = T },
+                new { path = Deep(1_000), uses = 1, lastUsed = T - 1 },
+            },
+        });
+
+        Assert.Equal([Deep(1_000)], Load(json).MoveDestinations.Select(d => d.Path));
     }
 
     // A path of exactly n characters on C:, its names 200 characters each but the last (at most 255).

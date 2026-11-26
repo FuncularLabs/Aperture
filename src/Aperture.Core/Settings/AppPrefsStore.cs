@@ -108,10 +108,11 @@ public sealed class AppPrefsStore
     // round 15, measured them throwing from 32,767 characters on): a path that long is dropped.
     private const int LongestPath = 32_767;
 
-    // A character Windows doesn't allow in a path (a NUL, a control character, |), or in a folder's name after the path's
-    // root (<, >, ", *, ?, :), or in a share's server and share names (review round 15, D F3): a long path's \\?\ keeps its
-    // ? (review round 14, R-3: the path's list alone let <, *, ? by).
-    private static bool HasACharacterWindowsDoesntAllow(string path)
+    // A name Windows doesn't take: a character it doesn't allow in a path (a NUL, a control character, |), or in a folder's
+    // name after the path's root (<, >, ", *, ?, :), or in a share's server and share names (review round 15, D F3); or a
+    // name longer than any volume takes (review round 16, R F-2). A long path's \\?\ keeps its ? (review round 14, R-3: the
+    // path's list alone let <, *, ? by).
+    private static bool HasANameWindowsDoesntTake(string path)
     {
         if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             return true;
@@ -120,6 +121,16 @@ public sealed class AppPrefsStore
             .Concat(ShareNames(root))
             .Any(name => name.Length > LongestName || name.IndexOfAny(NotInAName) >= 0);
     }
+
+    // The most folders deep a recent folder may be (review round 17, R F-1: a look climbs a folder a call, so one thousands
+    // deep, a hand edit, held Move to and Delete for minutes and then overflowed the stack, at every click; lens R
+    // measured 1,000 levels at 0.4 s, and no picker gives a path near it).
+    private const int MostLevels = 1_000;
+
+    // The folders below a path's root.
+    private static int LevelsOf(string path) =>
+        path[(Path.GetPathRoot(path) ?? "").Length..]
+            .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries).Length;
 
     // The longest name any of Windows' volumes takes (NTFS, exFAT, FAT32, ReFS): a longer one is refused as a bad name,
     // which a look reads as out of reach, for good (review round 16, R F-2).
@@ -165,11 +176,12 @@ public sealed class AppPrefsStore
         }
     }
 
-    // Each entry that's sound, merged as the history merges them (case twins one folder), the newest kept; a path that
-    // isn't fully qualified would be read against whatever folder the process is in, so it's dropped, as is one holding a
-    // character Windows doesn't allow in a path or a folder's name (a NUL, <, *), one longer than Windows takes, or a path
-    // .NET can't read; a key it can't read passes alone, as at
-    // the top (review round 13, R F-2).
+    // Each entry that's sound, merged as the history merges them (case twins one folder), the newest kept. Dropped (R5): a
+    // path that isn't fully qualified (it would be read against whatever folder the process is in); one .NET can't read
+    // (review round 13, R F-2: a key it can't read passes alone, as at the top); one holding a name Windows doesn't take (a
+    // character it doesn't allow, in a folder's name or a share's; a name longer than a volume takes); one as long as
+    // Windows' calls throw at; one Windows reads as another (a trailing dot or space, a . or .., which Move to would
+    // refuse at every use: review round 17, D F-1); and one more than 1,000 folders deep (review round 17, R F-1).
     private static IReadOnlyList<MoveDestinationUse> Destinations(JsonElement array)
     {
         var entries = new List<MoveDestinationUse>();
@@ -194,7 +206,8 @@ public sealed class AppPrefsStore
                     last = t;
             }
             if (string.IsNullOrWhiteSpace(path) || uses is not > 0 || last is not >= 0
-                || path.Length >= LongestPath || HasACharacterWindowsDoesntAllow(path) || !IsFullyQualified(path))
+                || path.Length >= LongestPath || HasANameWindowsDoesntTake(path) || !IsFullyQualified(path)
+                || FileMoves.NameReadAsAnother(path) is not null || LevelsOf(path) > MostLevels)
                 continue;
             entries.Add(new MoveDestinationUse(path, uses.Value, last.Value));
         }
