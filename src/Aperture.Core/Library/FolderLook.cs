@@ -8,12 +8,15 @@ public enum FolderPresence
     /// <summary>There.</summary>
     There,
 
-    /// <summary>Not there, and the folder above it can be listed: gone.</summary>
+    /// <summary>
+    /// Not there: the nearest folder above it that's there can be listed, or a file stands in its place or a folder's above
+    /// it.
+    /// </summary>
     Gone,
 
     /// <summary>
-    /// Can't be told: a drive unplugged, a share asleep, a VPN down, a look refused. Not a verdict (taxonomy 13: a host
-    /// outage is not "gone").
+    /// Can't be told: a drive unplugged or a share asleep (nothing found up to its root), a VPN down, a look refused, a
+    /// folder above it there that can't be listed. Not a verdict (taxonomy 13: a host outage is not "gone").
     /// </summary>
     OutOfReach,
 }
@@ -27,20 +30,31 @@ public static class FolderLook
 {
     public static FolderPresence Of(string folder)
     {
-        try
+        // The folder, then, while a path isn't found, each folder above it, as the indexer climbs (review round 6, R F-1: a
+        // folder whose folder above was renamed too is gone, its drive there). A drive or share away says "not found" too,
+        // up to its root: nothing found there is out of reach.
+        var path = Path.TrimEndingDirectorySeparator(folder);
+        for (var at = path; at is not null; at = Path.GetDirectoryName(at))
         {
-            var attributes = File.GetAttributes(folder);
-            return attributes.HasFlag(FileAttributes.Directory) ? FolderPresence.There : FolderPresence.Gone; // a file in its place
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(at);
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue; // not there: the folder above it tells
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return FolderPresence.OutOfReach; // a look that failed or was refused: no verdict
+            }
+            if (!attributes.HasFlag(FileAttributes.Directory))
+                return FolderPresence.Gone; // a file in its place, or in a folder's above it
+            if (string.Equals(at, path, StringComparison.Ordinal))
+                return FolderPresence.There;
+            return CatalogRegistry.FolderIsReachable(at) ? FolderPresence.Gone : FolderPresence.OutOfReach;
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
-        {
-            // Not there: gone only if the folder above it can be listed (a drive or share away says "not found" too).
-            var above = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(folder));
-            return above is not null && CatalogRegistry.FolderIsReachable(above) ? FolderPresence.Gone : FolderPresence.OutOfReach;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            return FolderPresence.OutOfReach;
-        }
+        return FolderPresence.OutOfReach;
     }
 }

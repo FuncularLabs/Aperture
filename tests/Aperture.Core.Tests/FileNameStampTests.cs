@@ -56,6 +56,10 @@ public class FileNameStampTests
     [InlineData("IMG_20180101_120000_HDR.jpg")]        // Android's HDR
     [InlineData("20261114_183612000_iOS.jpg")]         // an iPhone's, uploaded by OneDrive (review round 5, R nit 5)
     [InlineData("DJI_20231014123456_0001_D.JPG")]      // newer DJI: a letter after its counter
+    [InlineData("IMG_1234-B.jpg")]                     // …one separator from it, whichever (review round 6, R N-3)
+    [InlineData("IMG_1234.B.jpg")]
+    [InlineData("IMG_1234 B.jpg")]
+    [InlineData("B-1234.jpg")]                         // …before it too
     [InlineData("PXL_20211028_123456789.RAW-01.MP.COVER.jpg")] // Pixel's RAW+JPEG
     [InlineData("signal-2026-11-14-183612.jpg")]       // Signal
     [InlineData("RPReplay_Final1605123456.MP4")]       // an iPhone's screen recording
@@ -72,6 +76,7 @@ public class FileNameStampTests
     [InlineData("Screenshot_20261114-183612_Chrome.png")]   // which app: more than the stamp
     [InlineData("IMG_20261114_183612_Grandma.jpg")]
     [InlineData("Lunch at Joe's.jpg")]
+    [InlineData("IMG_A.jpg")]                               // a letter one separator from no digit (review round 6, D F3)
     [InlineData("東京.jpg")]                                // not Latin: still a name
     [InlineData("猫.jpg")]                                  // one letter, but not a stray Latin one
     [InlineData("猫1.jpg")]                                 // …nor beside a digit (review round 4, D nit 3e)

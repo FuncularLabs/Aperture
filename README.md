@@ -123,7 +123,9 @@ library is open):
   `%LOCALAPPDATA%\Aperture Libraries\<name>` (or `<name> (2)`, and so on, if that folder is
   taken). **Open library…** adds a library that already exists, wherever it is.
 - The list of your libraries is `%LOCALAPPDATA%\Aperture Libraries\catalogs.json`, and quick
-  view's sound for videos (muted or not, and the volume) is `playback.json` beside it.
+  view's sound for videos (muted or not, and the volume) and whether they repeat is
+  `playback.json` beside it. `preferences.json` beside them keeps **Move to**'s recent folders
+  (the full paths of the folders you've moved files to) and whether **Delete** asks first.
 
 **Delete library files** (right-click a library you aren't in) deletes only Aperture's own files
 for it — the index, thumbnail cache, and settings, which hold that library's tags and notes.

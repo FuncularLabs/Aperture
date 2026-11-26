@@ -16,7 +16,9 @@ All notable changes to Aperture Image Browser are documented here. The format fo
   a file you restore from the Recycle Bin gets them back.
 - **Recent folders in Move to.** Once you've moved files, **Move to** offers the folders you
   moved to most recently and most often, one click away. **Choose a folder…** at the bottom
-  opens the folder picker. The first time, Move to… opens the picker straight away.
+  opens the folder picker. The first time, Move to… opens the picker straight away. A recent
+  folder that's gone is dropped from the list, and you're told; one on a drive that isn't
+  plugged in, or a network share that can't be reached, stays, and you're told that instead.
 - **Repeat in quick view.** A video's controls have a repeat button, between the time and the
   sound. With it on, a video starts again from the start when it ends. Aperture remembers it.
 - **A play button over a paused video.** In quick view, a video that isn't playing shows a large

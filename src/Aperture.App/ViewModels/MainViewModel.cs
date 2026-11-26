@@ -1711,11 +1711,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         (name.Length > 0 && name[^1] is '.' or ' ' ? " (it ends in a dot or a space)" : "") +
         ", so Aperture can't move files into that folder.";
 
-    private static string Reason(MoveOutcome outcome) => outcome switch
+    private static string Reason(MoveOutcome outcome, bool outOfReach) => outcome switch
     {
         MoveOutcome.NameTaken => "a file or folder of that name is already there",
         MoveOutcome.AlreadyThere => "already in that folder",
         MoveOutcome.SourceGone => "no longer on disk",
+        MoveOutcome.DestinationGone when outOfReach => "the folder can't be reached right now (its drive or share may be away)",
         MoveOutcome.DestinationGone => "the folder isn't there any more",
         MoveOutcome.InUse => "in use by another program",
         MoveOutcome.AccessDenied => "Windows didn't allow the move",
@@ -1727,9 +1728,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// What a move did, when it left any where they were, or moved any without their tags (M3, M4); null when it moved
-    /// them all with their tags.
+    /// them all with their tags. <paramref name="outOfReach"/>: the folder some files found gone is only out of reach
+    /// (review round 6, R N-2).
     /// </summary>
-    internal static string? MoveSummary(IReadOnlyList<FileMove> moves, string folder)
+    internal static string? MoveSummary(IReadOnlyList<FileMove> moves, string folder, bool outOfReach = false)
     {
         var notMoved = moves.Where(m => m.Outcome is not (MoveOutcome.Moved or MoveOutcome.MovedTagsBehind)).ToList();
         var tagsBehind = moves.Count(m => m.Outcome == MoveOutcome.MovedTagsBehind);
@@ -1741,7 +1743,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     + "library couldn't be written, so they stay under the old path.";
         if (notMoved.Count > 0)
             text += "\n\nNot moved:\n" + string.Join("\n",
-                notMoved.GroupBy(m => Reason(m.Outcome)).Select(g => $"• {g.Count():n0} — {g.Key}"));
+                notMoved.GroupBy(m => Reason(m.Outcome, outOfReach)).Select(g => $"• {g.Count():n0} — {g.Key}"));
         return text;
     }
 
@@ -1807,7 +1809,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 [.. targets.Select(t => new MoveRequest(t.FullPath, t.Item.RootId, t.Item.RelPath))], at.FolderPath, at.RootId);
             // The history first: a move that finishes as the library is switched is remembered too (R2). (At exit the window
             // waits for the library on the UI thread: this never runs then, and the folder isn't remembered.)
-            var unreachable = await RememberDestinationAsync(at.FolderPath, moves);
+            var found = await RememberDestinationAsync(at.FolderPath, moves);
             if (_closing)
                 return;
 
@@ -1823,9 +1825,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 if (!paused && !_library.IsWatching(rootId) && Roots.FirstOrDefault(r => r.Id == rootId) is { } rootVm)
                     _ = IndexRootAsync(rootVm.Model, watchAfter: false); // a watched folder follows by its watcher
             }
-            if (unreachable)
+            var outOfReach = found == FolderPresence.OutOfReach;
+            if (outOfReach && moves.All(m => m.Outcome == MoveOutcome.DestinationGone))
                 ShowMoveSummary($"Nothing was moved: the folder “{NameOf(at.FolderPath)}” can't be reached right now (its drive or share may be away).");
-            else if (MoveSummary(moves, at.FolderPath) is { } summary)
+            else if (MoveSummary(moves, at.FolderPath, outOfReach) is { } summary)
                 ShowMoveSummary(summary);
         }
         catch (ObjectDisposedException) when (_closing)
@@ -1987,20 +1990,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // Move to's history after a move (0.9.3 item 2): a folder that took a file is remembered; one every file found gone is
     // forgotten, if it's gone and not just out of reach (looked at off the UI thread: review round 5, R nit 2); a move that
     // moved nothing for any other reason changes nothing.
-    // True when every file found the folder gone but it's only out of reach (said so, not "isn't there any more").
-    private async Task<bool> RememberDestinationAsync(string folder, IReadOnlyList<FileMove> moves)
+    // The folder as the move found it: a folder that took a file is remembered (at once: R2). Any file that found it gone
+    // has it looked at (off the UI thread): gone, it's dropped, even if it took a file before it went (as the summary says
+    // it isn't there any more); only out of reach, it's said so, not "isn't there any more" (review round 5, R nit 2; round
+    // 6, R N-2). There when no file found it gone.
+    private async Task<FolderPresence> RememberDestinationAsync(string folder, IReadOnlyList<FileMove> moves)
     {
         if (moves.Any(m => m.Outcome is MoveOutcome.Moved or MoveOutcome.MovedTagsBehind))
-        {
             Prefs.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, folder, DateTime.UtcNow.Ticks) });
-            return false;
-        }
-        if (moves.Count == 0 || !moves.All(m => m.Outcome == MoveOutcome.DestinationGone))
-            return false;
+        if (!moves.Any(m => m.Outcome == MoveOutcome.DestinationGone))
+            return FolderPresence.There;
         var presence = await Task.Run(() => FolderLook.Of(folder));
         if (presence == FolderPresence.Gone)
             ForgetDestination(folder);
-        return presence == FolderPresence.OutOfReach;
+        return presence;
     }
 
     private void ForgetDestination(string folder) =>

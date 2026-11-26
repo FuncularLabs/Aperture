@@ -81,6 +81,8 @@ public class MoveRecentTests
             Assert.True(Sta.PumpUntil(() => !Vm.IsMoving, Wait), "still moving");
         }
 
+        public void Select(params string[] names) => Vm.SetSelectedItems(names.Select(Tile).ToList());
+
         public void MoveToRecent(string folder, string tile)
         {
             Vm.MoveToFolderCommand.Execute(new MoveToChoice(Tile(tile), folder));
@@ -226,6 +228,97 @@ public class MoveRecentTests
             Assert.Contains(away, f.History);
             Assert.Equal("Nothing was moved: the folder “Trips” can't be reached right now (its drive or share may be away).", f.Summaries[^1]);
             Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void ARecentFolderWhoseFolderAboveIsGoneToo_IsSaidAndDropped()
+    {
+        // Review round 6, R F-1: "Trips 2025" renamed, so "Trips 2025\Paris" isn't there; its drive is: gone, not away.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var paris = f.Outside.Combine("Trips 2025", "Paris");
+            f.Remember(paris);
+
+            f.MoveToRecent(paris, "a.jpg");
+
+            Assert.Empty(f.History);
+            Assert.Equal("Nothing was moved: the folder “Paris” isn't there any more.", Assert.Single(f.Summaries));
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void AFolderWhoseFolderAboveGoesDuringTheMove_IsDropped()
+    {
+        // Review round 6, R F-1: the move's own "the folder's gone" is told the same way.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var trips = f.Outside.Combine("Trips 2025");
+            var paris = Path.Combine(trips, "Paris");
+            Directory.CreateDirectory(paris);
+            f.Remember(paris);
+            f.Library.MovingFile = _ => Directory.Move(trips, trips + " (old)");
+
+            f.MoveToRecent(paris, "a.jpg");
+
+            Assert.Empty(f.History);
+            Assert.Contains("isn't there any more", Assert.Single(f.Summaries));
+        });
+    }
+
+    [Fact]
+    public void AFolderThatGoesPartwayThroughTheMove_IsDropped()
+    {
+        // Review round 6 (sweep 8): a folder found gone is dropped, even one that took a file before it went, as the
+        // summary says it isn't there any more (R4).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var going = f.Outside.Combine("Going");
+            Directory.CreateDirectory(going);
+            f.Remember(going);
+            var n = 0;
+            f.Library.MovingFile = _ =>
+            {
+                if (Interlocked.Increment(ref n) == 2)
+                    Directory.Move(going, going + " (old)"); // renamed after the first file went into it
+            };
+            f.Select("a.jpg", "b.jpg");
+
+            f.MoveToRecent(going, "a.jpg");
+
+            var summary = Assert.Single(f.Summaries);
+            Assert.StartsWith("Moved 1 of 2 files", summary);
+            Assert.Contains("• 1 — the folder isn't there any more", summary);
+            Assert.Empty(f.History);
+        });
+    }
+
+    [Fact]
+    public void AMoveThatFoundTheFolderOutOfReach_ForSomeFiles_SaysSo()
+    {
+        // Review round 6, R N-2: one file no longer on disk, the other finding the folder away: each is said for what it
+        // is, not "the folder isn't there any more".
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var away = @"\\no-such-host.invalid\share\Trips";
+            f.Library.MovingFile = path =>
+            {
+                if (path.EndsWith("a.jpg", StringComparison.OrdinalIgnoreCase))
+                    File.Delete(path);
+            };
+            f.Select("a.jpg", "b.jpg");
+
+            f.PickAndMove(away, "a.jpg");
+
+            var summary = Assert.Single(f.Summaries);
+            Assert.Contains("• 1 — no longer on disk", summary);
+            Assert.Contains("• 1 — the folder can't be reached right now (its drive or share may be away)", summary);
+            Assert.DoesNotContain("isn't there any more", summary);
         });
     }
 

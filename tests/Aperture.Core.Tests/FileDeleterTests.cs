@@ -155,8 +155,9 @@ public class FileDeleterTests
     public void AFileOnAShareThatCantBeReached_IsntCountedDeleted()
     {
         // Review round 5, R-1: File.Exists says false for a file that's away (its drive unplugged, its share asleep) as for
-        // one that's gone; counted deleted, its row went and nothing was said, the file untouched.
-        var shell = new RecordingShell(FileDeleter.Windows);
+        // one that's gone; counted deleted, its row went and nothing was said, the file untouched. Windows' own delete isn't
+        // behind it: this is the Recycle Bin's path (review round 6, R N-1).
+        var shell = new RecordingShell(new ScriptedShell(paths => new ShellDeleteRun([.. paths.Select(p => new ShellItemResult(p, 0, false))], false)));
 
         var done = FileDeleter.Delete([@"\\no-such-host.invalid\share\a.jpg"], permanent: false, shell, IntPtr.Zero, CancellationToken.None);
 
@@ -206,6 +207,29 @@ public class FileDeleterTests
         var done = FileDeleter.Delete([a], permanent: true, shell, IntPtr.Zero, CancellationToken.None, Away(sub, () => away));
 
         Assert.Equal(DeleteOutcome.Unreachable, Assert.Single(done).Outcome);
+    }
+
+    [Fact]
+    public void ADriveUnpluggedAsWindowsWent_IsntCountedDeleted()
+    {
+        // Review round 6, D F2: a drive unplugged as Windows went says "not found" for everything on it, up to its root. The
+        // look afterwards is a fresh one (the folder listed before is no longer known to be there): what Windows didn't
+        // delete isn't counted deleted.
+        using var dir = new TempDir();
+        var a = dir.Combine("a.jpg");
+        File.WriteAllText(a, "x");
+        var away = false;
+        var shell = new ScriptedShell(paths =>
+        {
+            away = true; // unplugged, as Windows answers
+            return new ShellDeleteRun([new ShellItemResult(paths[0], unchecked((int)0x80070015), false)], Aborted: true); // the device isn't ready
+        });
+
+        var done = FileDeleter.Delete([a], permanent: true, shell, IntPtr.Zero, CancellationToken.None,
+            path => away ? throw new DirectoryNotFoundException($"Could not find a part of the path '{path}'.") : File.GetAttributes(path));
+
+        Assert.Equal(DeleteOutcome.Unreachable, Assert.Single(done).Outcome);
+        Assert.True(File.Exists(a));
     }
 
     [Fact]
