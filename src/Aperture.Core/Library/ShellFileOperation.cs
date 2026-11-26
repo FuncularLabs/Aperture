@@ -56,6 +56,12 @@ public sealed class ShellFileOperation : IShellDelete
                     results.Add(new ShellItemResult(path, made, false)); // not given to Windows: what stopped it is said
                     continue;
                 }
+                if (!IsTheFileAt(item, path))
+                {
+                    Marshal.ReleaseComObject(item);
+                    results.Add(new ShellItemResult(path, null, false, ReadAsAnother: true)); // not given to Windows
+                    continue;
+                }
                 var sink = new ItemSink(path, ct, DeletingItem);
                 var queued = operation.DeleteItem(item, sink);
                 Marshal.ReleaseComObject(item);
@@ -76,6 +82,15 @@ public sealed class ShellFileOperation : IShellDelete
             Marshal.ReleaseComObject(operation);
         }
     }
+
+    private const uint FileSystemPath = 0x80058000; // SIGDN_FILESYSPATH
+
+    // Whether the item Windows made of a path is the file at that path. Windows' delete reads a path as the shell does,
+    // not as Windows' path calls do: "Trips \a.jpg" (a NAS folder made on a Mac) is read as "Trips\a.jpg" where there's a
+    // Trips, another file, which it deleted (0.9.3 review round 22, R-1). An item whose path isn't the one given, or that
+    // has none to give (none known: a path that parses has one), isn't given to it; the rest still go.
+    private static bool IsTheFileAt(IShellItem item, string path) =>
+        item.GetDisplayName(FileSystemPath, out var taken) >= 0 && string.Equals(taken, path, StringComparison.OrdinalIgnoreCase);
 
     // One file's sink: what Windows said of it, and the stop before it once the token is cancelled. Its other callbacks
     // say "go on" (S_OK): anything else would cancel the operation.
@@ -129,7 +144,7 @@ public sealed class ShellFileOperation : IShellDelete
     {
         void BindToHandler(IntPtr bindContext, ref Guid handler, ref Guid riid, out IntPtr result);
         void GetParent(out IShellItem parent);
-        void GetDisplayName(uint form, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+        [PreserveSig] int GetDisplayName(uint form, [MarshalAs(UnmanagedType.LPWStr)] out string? name);
         void GetAttributes(uint mask, out uint attributes);
         void Compare(IShellItem other, uint hint, out int order);
     }

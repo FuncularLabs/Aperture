@@ -125,8 +125,9 @@ public sealed class AppPrefsStore
     // bound. Anything else, a hand edit in another spelling (\\?\, \\.\, \??\, a /, a doubled separator, a . or ..), is
     // dropped as it's read. Told by its text alone, never on disk: the load runs as the window opens, and Windows' own read
     // of a path reads the disk for a ~ in it (round 18). Rounds 13–21 each found another spelling Windows refuses, kept and
-    // read "can't be reached" for good: what Aperture writes is the one form there is to keep. A device's name (NUL) is read
-    // as the device only by some Windows, and is found out at the folder's use, off the UI thread (round 21, R N-3).
+    // read "can't be reached" for good: what Aperture writes is the one form there is to keep. Which names Windows reads as a
+    // device's differs by its version (NUL on every one; CON, COM1 and more on some), so a device's name, in the folder or
+    // above it, is found out at the folder's use, as Windows reads it, off the UI thread (round 21, R N-3; round 22, R-3).
     private static bool IsTheFormApertureWrites(string path)
     {
         if (path.Length >= LongestPath)

@@ -249,6 +249,101 @@ public class FileDeleterTests
         Assert.Empty(shell.Asked);
     }
 
+    [Theory]
+    [InlineData("Trips ", true)]
+    [InlineData("Trips..", true)]
+    [InlineData("Trips . ", true)]
+    [InlineData("Trips ", false)]
+    [InlineData("Trips..", false)]
+    public void AFileInAFolderWindowsDeleteReadsAsAnother_IsntDeleted_NorIsTheOther(string odd, bool besideATwin)
+    {
+        // Review round 22, R-1 (Major): Windows' path calls read a folder's name before the last as written ("Trips \a.jpg",
+        // a NAS folder made on a Mac), but Windows' delete reads it as the shell does, which takes "Trips" for it where
+        // there's one: it deleted the other folder's a.jpg for good, kept this one, and said it was kept at Windows'
+        // warning. With no Trips beside it, the look before Windows read it as gone, and it was counted deleted, there.
+        // Refused as a name read as another (X6), and nothing touched. Permanent mode: no mutant reaches the Recycle Bin.
+        using var dir = new TempDir();
+        var oddFolder = @"\\?\" + dir.Combine(odd);
+        var other = dir.Combine("Trips", "a.jpg");
+        var target = dir.Combine(odd, "a.jpg");
+        try
+        {
+            Directory.CreateDirectory(oddFolder);
+            File.WriteAllText(oddFolder + @"\a.jpg", "odd");
+            if (besideATwin)
+            {
+                Directory.CreateDirectory(dir.Combine("Trips"));
+                File.WriteAllText(other, "other");
+            }
+            Assert.Equal("odd", File.ReadAllText(target)); // Windows' path calls read the path as written
+
+            var done = FileDeleter.Delete([target], permanent: true, FileDeleter.Windows, IntPtr.Zero, CancellationToken.None);
+
+            Assert.Equal(DeleteOutcome.NameReadAsAnother, Assert.Single(done).Outcome);
+            Assert.Equal("odd", File.ReadAllText(target));
+            if (besideATwin)
+                Assert.Equal("other", File.ReadAllText(other));
+        }
+        finally
+        {
+            Directory.Delete(oddFolder, recursive: true); // TempDir can't remove a name only \\?\ makes
+        }
+    }
+
+    [Fact]
+    public void AnItemWindowsDeleteReadsAsAnother_IsntGivenToIt()
+    {
+        // Review round 22, R-1: whatever else Windows' delete reads as another file, an item whose path, as Windows' delete
+        // reads it, isn't the path given is never given to it: said, and nothing touched. Asked of Windows' delete itself,
+        // past X6's own rule (which refuses these first).
+        using var dir = new TempDir();
+        var oddFolder = @"\\?\" + dir.Combine("Trips ");
+        var other = dir.Combine("Trips", "a.jpg");
+        var target = dir.Combine("Trips ", "a.jpg");
+        var plain = dir.Combine("b.jpg");
+        var inAnotherCase = dir.Combine("C.JPG"); // the file is c.jpg: the same file, its name in another case
+        try
+        {
+            Directory.CreateDirectory(oddFolder);
+            File.WriteAllText(oddFolder + @"\a.jpg", "odd");
+            Directory.CreateDirectory(dir.Combine("Trips"));
+            File.WriteAllText(other, "other");
+            File.WriteAllText(plain, "x");
+            File.WriteAllText(dir.Combine("c.jpg"), "x");
+
+            var run = new ShellFileOperation().Delete([target, plain, inAnotherCase], recycle: false, IntPtr.Zero, CancellationToken.None);
+
+            var said = run.Items.ToDictionary(i => i.Path);
+            Assert.True(said[target].ReadAsAnother);
+            Assert.False(said[plain].ReadAsAnother);
+            Assert.False(said[inAnotherCase].ReadAsAnother);
+            Assert.Equal("other", File.ReadAllText(other));
+            Assert.Equal("odd", File.ReadAllText(target));
+            Assert.False(File.Exists(plain)); // the rest still go
+            Assert.False(File.Exists(dir.Combine("c.jpg")));
+        }
+        finally
+        {
+            Directory.Delete(oddFolder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WhatWindowsDeleteReadsAsAnother_IsSaidSo()
+    {
+        // Review round 22, R-1: an item Windows' delete wasn't given, its path read as another file's, is said as a name read
+        // as another (X6), not "couldn't be deleted".
+        using var dir = new TempDir();
+        var a = dir.Combine("a.jpg");
+        File.WriteAllText(a, "x");
+        var shell = new ScriptedShell(paths => new ShellDeleteRun([.. paths.Select(p => new ShellItemResult(p, null, false, ReadAsAnother: true))], false));
+
+        var done = FileDeleter.Delete([a], permanent: true, shell, IntPtr.Zero, CancellationToken.None);
+
+        Assert.Equal(DeleteOutcome.NameReadAsAnother, Assert.Single(done).Outcome);
+        Assert.True(File.Exists(a));
+    }
+
     [Fact]
     public void AStoppedDelete_StopsBeforeTheNextFile()
     {

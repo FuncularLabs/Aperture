@@ -21,7 +21,10 @@ public enum DeleteOutcome
     /// <summary>Not reached: Aperture stopped the delete (a library switch, exit).</summary>
     Stopped,
 
-    /// <summary>Its name is one Windows' usual rules read as another file's ("a.jpg." as "a.jpg"): not attempted.</summary>
+    /// <summary>
+    /// Its name is one Windows' usual rules read as another file's ("a.jpg." as "a.jpg"), or its path one Windows' delete
+    /// reads so ("Trips \a.jpg" as "Trips\a.jpg": 0.9.3 review round 22, R-1): not attempted.
+    /// </summary>
     NameReadAsAnother,
 
     /// <summary>Not deleted, for a reason Windows didn't say plainly.</summary>
@@ -49,8 +52,11 @@ public sealed record DeleteRequest(string Path, IReadOnlyList<ItemKey> Rows);
 /// </summary>
 public sealed record DeleteResult(IReadOnlyList<FileDelete> Files, bool RowsRemoved);
 
-/// <summary>What Windows said of one item: its delete's HRESULT (null: never reached), and whether Aperture stopped it.</summary>
-public sealed record ShellItemResult(string Path, int? HResult, bool Stopped);
+/// <summary>
+/// What Windows said of one item: its delete's HRESULT (null: never reached), and whether Aperture stopped it; or that
+/// Windows' delete read its path as another file's, so it wasn't given the item (0.9.3 review round 22, R-1).
+/// </summary>
+public sealed record ShellItemResult(string Path, int? HResult, bool Stopped, bool ReadAsAnother = false);
 
 /// <summary>One delete operation's items, and whether it was cut short (a Cancel, or Aperture stopping it).</summary>
 public sealed record ShellDeleteRun(IReadOnlyList<ShellItemResult> Items, bool Aborted);
@@ -145,7 +151,7 @@ public static class FileDeleter
         {
             if (ct.IsCancellationRequested)
                 outcomes[i] = DeleteOutcome.Stopped;
-            else if (FileMoves.IsReadAsAnotherName(paths[i]))
+            else if (FileMoves.IsReadAsAnotherName(paths[i]) || HasAFolderWindowsDeleteReadsAsAnother(paths[i]))
                 outcomes[i] = DeleteOutcome.NameReadAsAnother; // Windows would delete the other file (X6)
             else
             {
@@ -173,6 +179,11 @@ public static class FileDeleter
             foreach (var i in toWindows)
             {
                 said.TryGetValue(paths[i], out var item);
+                if (item?.ReadAsAnother == true)
+                {
+                    outcomes[i] = DeleteOutcome.NameReadAsAnother; // not given to Windows: it read the path as another file's
+                    continue;
+                }
                 var stopped = item?.Stopped == true || (item?.HResult is null && ct.IsCancellationRequested);
                 var look = after.At(paths[i]);
                 outcomes[i] = look == Indexing.Indexer.Absence.Look.OutOfReach
@@ -181,6 +192,19 @@ public static class FileDeleter
             }
         }
         return [.. paths.Select((p, i) => new FileDelete(p, outcomes[i] ?? DeleteOutcome.NotDeleted))];
+    }
+
+    // A folder above the file whose name ends in a dot or a space ("Trips \a.jpg", a NAS folder made on a Mac). Windows'
+    // path calls read it as written, but Windows' delete reads it as the shell does, which drops them: it took "Trips"
+    // where there's one, and deleted that file; where there isn't, the look before it read the file as gone, counted
+    // deleted and still there (review round 22, R-1). The names of a share's root aren't read so.
+    private static bool HasAFolderWindowsDeleteReadsAsAnother(string path)
+    {
+        var names = path[(Path.GetPathRoot(path)?.Length ?? 0)..].Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < names.Length - 1; i++)
+            if (names[i][^1] is '.' or ' ')
+                return true;
+        return false;
     }
 
     private sealed class RefusingShell : IShellDelete

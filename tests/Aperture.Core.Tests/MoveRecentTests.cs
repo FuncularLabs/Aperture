@@ -296,6 +296,23 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void AFolderPickedThroughADevicesName_IsSaid_AndNotRemembered()
+    {
+        // Review round 22, R-2: R4's rule holds for a folder picked as for a recent one: "…\NUL\Trips" is said, nothing is
+        // moved, and it isn't remembered (it would be dropped at its next use).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+
+            f.PickAndMove(f.Outside.Combine("NUL", "Trips"), "a.jpg");
+
+            Assert.Equal(MainViewModel.NothingMovedInto("NUL"), Assert.Single(f.Summaries));
+            Assert.Empty(f.History);
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
     public void ARecentFolderGone_IsSaidAndDropped_BeforeAnyQuestion()
     {
         Sta.Run(() =>
