@@ -93,7 +93,13 @@ public class AppPrefsStoreTests
         // share's, roots and all, or a launch would lose it.
         using var dir = new TempDir();
         var path = dir.Combine(AppPrefsStore.FileName);
-        string[] picked = [dir.Combine("Trips 2025", "Paris"), dir.Path, @"D:\", @"\\nas\photos", @"\\nas\photos\Trips~2024\Rome"];
+        // Names Windows keeps as written before the last (review round 21, R N-1: a NAS folder "Trips " made on a Mac). No ~
+        // in a share's row: Windows' read of one asks the server for its long name (review round 21, R N-5).
+        string[] picked =
+        [
+            dir.Combine("Trips 2025", "Paris"), dir.Path, @"D:\", @"\\nas\photos", @"\\nas\photos\Trips 2024\Rome",
+            dir.Combine("Trips ", "Rome"), dir.Combine("Trips..", "Rome"), dir.Combine("Trips . ", "Rome"), @"\\nas.\photos\Trips",
+        ];
         var store = new AppPrefsStore(path);
         var now = T;
         foreach (var folder in picked)
@@ -205,19 +211,36 @@ public class AppPrefsStoreTests
               {"path": "1:\\Trips", "uses": 2, "lastUsed": {{T}}},
               {"path": "D:\\", "uses": 1, "lastUsed": {{T - 13}}},
               {"path": "\\\\nas\\photos", "uses": 1, "lastUsed": {{T - 14}}},
-              {"path": "\\\\nas\\photos\\Trips 2025", "uses": 1, "lastUsed": {{T - 15}}}
+              {"path": "\\\\nas\\photos\\Trips 2025", "uses": 1, "lastUsed": {{T - 15}}},
+              {"path": "é:\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Trips.\\Rome", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Trips ..\\Rome", "uses": 1, "lastUsed": {{T - 16}}},
+              {"path": "C:\\Trips .\\Rome", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Trips...\\Rome", "uses": 1, "lastUsed": {{T - 17}}},
+              {"path": "C:\\Trips \\Rome", "uses": 1, "lastUsed": {{T - 18}}},
+              {"path": "C:\\.\\Rome", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\..\\Rome", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C", "uses": 2, "lastUsed": {{T}}},
+              {"path": ":\\", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\nas.\\photos.\\Trips", "uses": 1, "lastUsed": {{T - 19}}},
+              {"path": "\\\\nas\\..\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\nas\\photos.", "uses": 2, "lastUsed": {{T}}}
             ]}
             """);
 
         Assert.False(read.AskBeforeDeleting);
         // A sound entry with an extra key .NET can't read keeps what it can: that key passes alone, as at the top. Kept, of
         // the paths: only the form Aperture writes a recent folder in (R5; review round 20): a drive's path or a share's,
-        // backslashes alone, each name one Windows takes as written (not empty, no character it doesn't allow, at most 255,
-        // not ending in a dot or a space). Every other spelling is dropped as it's read: \\?\, \\.\, \??\ (however their
-        // roots are spelt), a /, a doubled separator, a . or .., a server with no share, a drive with no root folder (rounds
-        // 13–20 found Windows refusing one after another, kept and read "can't be reached" for good).
+        // backslashes alone, each name one Windows takes as written (not empty, no character it doesn't allow, at most 255;
+        // the last not ending in a dot or a space; none . or ..; one below the root not ending in one dot after anything but
+        // a dot, the one dot Windows reads away there, though not from a server's or share's: review round 21, R N-1;
+        // "\\nas.\" is a server's full name). Every other spelling is dropped as it's read:
+        // \\?\, \\.\, \??\ (however their roots are spelt), a /, a doubled separator, a . or .., a server with no share, a
+        // drive with no root folder, a drive's letter that isn't one (rounds 13–21 found Windows refusing one after another,
+        // kept and read "can't be reached" for good).
         Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"C:\" + new string('b', 255), @"D:\", @"\\nas\photos",
-                @"\\nas\photos\Trips 2025"],
+                @"\\nas\photos\Trips 2025", @"C:\Trips ..\Rome", @"C:\Trips...\Rome", @"C:\Trips \Rome", @"\\nas.\photos.\Trips"],
             read.MoveDestinations.Select(d => d.Path));
     }
 
@@ -238,17 +261,29 @@ public class AppPrefsStoreTests
 
         Assert.Equal([@"C:\Good"], Load(json).MoveDestinations.Select(d => d.Path));
 
-        // At the length they throw at, dropped; one shorter, kept (review round 15). Each made of names a volume takes (none
-        // over 255: review round 16).
-        var at = PathOfLength(32_767, 'a');
-        var under = PathOfLength(32_766, 'b');
-        Assert.Equal(32_767, at.Length);
-        Assert.Equal(32_766, under.Length);
+        // At the bound, dropped; one shorter, kept (review round 15). Each made of names a volume takes (none over 255: review
+        // round 16). The bound is 32,000 for every path, well short of Windows' 32,767: lens R, round 21, measured a share's
+        // path of 32,751 to 32,760 characters out of reach (N-2), and no picker gives a path near it.
+        var at = PathOfLength(32_000, 'a');
+        var under = PathOfLength(31_999, 'b');
+        var share = PathOfLength(32_751, 'c', @"\\nas\photos\");
+        var shareAt = PathOfLength(32_000, 'd', @"\\nas\photos\");
+        var shareUnder = PathOfLength(31_999, 'e', @"\\nas\photos\");
+        Assert.Equal(32_000, at.Length);
+        Assert.Equal(31_999, under.Length);
+        Assert.Equal(32_751, share.Length);
+        Assert.Equal(32_000, shareAt.Length);
+        Assert.Equal(31_999, shareUnder.Length);
         var edge = System.Text.Json.JsonSerializer.Serialize(new
         {
-            moveDestinations = new[] { new { path = at, uses = 1, lastUsed = T }, new { path = under, uses = 1, lastUsed = T - 1 } },
+            moveDestinations = new[]
+            {
+                new { path = at, uses = 1, lastUsed = T }, new { path = under, uses = 1, lastUsed = T - 1 },
+                new { path = share, uses = 1, lastUsed = T - 2 }, new { path = shareAt, uses = 1, lastUsed = T - 3 },
+                new { path = shareUnder, uses = 1, lastUsed = T - 4 },
+            },
         });
-        Assert.Equal([under], Load(edge).MoveDestinations.Select(d => d.Path));
+        Assert.Equal([under, shareUnder], Load(edge).MoveDestinations.Select(d => d.Path));
     }
 
     [Fact]
@@ -276,10 +311,10 @@ public class AppPrefsStoreTests
         Assert.Equal([Deep(1_000), @"\\nas\photos\" + string.Join(@"\", Enumerable.Repeat("a", 1_000))], Load(json).MoveDestinations.Select(d => d.Path));
     }
 
-    // A path of exactly n characters on C:, its names 200 characters each but the last (at most 255).
-    private static string PathOfLength(int n, char c)
+    // A path of exactly n characters below root (C:\ unless given), its names 200 characters each but the last (at most 255).
+    private static string PathOfLength(int n, char c, string root = @"C:\")
     {
-        var path = new System.Text.StringBuilder(@"C:\");
+        var path = new System.Text.StringBuilder(root);
         while (n - path.Length > 255)
             path.Append(c, 200).Append('\\');
         path.Append(c, n - path.Length);

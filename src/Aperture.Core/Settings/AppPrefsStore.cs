@@ -104,9 +104,11 @@ public sealed class AppPrefsStore
 
     private static readonly char[] NotInAName = Path.GetInvalidFileNameChars();
 
-    // The length at which Windows' path calls throw (review round 14, D F2: the tile menu's labels read the path; lens R,
-    // round 15, measured them throwing from 32,767 characters on): a path that long is dropped.
-    private const int LongestPath = 32_767;
+    // The bound on a recent folder's length, with room to spare (review round 21, R N-2 / D-1 [×2]): Windows' path calls
+    // throw from 32,767 characters on a drive (review round 14, D F2: the tile menu's labels read the path; round 15) and
+    // from 32,751 on a share, which it reads with a longer prefix (measured in round 21: the look said "can't be reached",
+    // for good). One bound for every path, as MostLevels is: no picker gives a path near it.
+    private const int LongestPath = 32_000;
 
     // The longest name any of Windows' volumes takes (NTFS, exFAT, FAT32, ReFS): a longer one is refused as a bad name,
     // which a look reads as out of reach, for good (review round 16, R F-2).
@@ -119,39 +121,54 @@ public sealed class AppPrefsStore
 
     // Whether a path is in the form Aperture writes a recent folder in (R5; review round 20): the folder picked, as Windows
     // reads it, so a drive's path (D:\, D:\Photos\Trips) or a share's (\\nas\photos, \\nas\photos\Trips), with backslashes
-    // alone, each name one Windows takes as written (not empty; no character it doesn't allow in a name; at most 255; not
-    // ending in a dot or a space, which it would read as another), at most 1,000 folders below its root, and shorter than
-    // Windows' calls take. Anything else, a hand edit in another spelling (\\?\, \\.\, \??\, a /, a doubled separator, a
-    // . or ..), is dropped as it's read. Told by its text alone, never on disk: the load runs as the window opens, and
-    // Windows' own read of a path reads the disk for a ~ in it (round 18). Rounds 13–20 each found another spelling Windows
-    // refuses, kept and read "can't be reached" for good: what Aperture writes is the one form there is to keep.
+    // alone, each name one Windows reads as written (IsAName), at most 1,000 folders below its root, and shorter than the
+    // bound. Anything else, a hand edit in another spelling (\\?\, \\.\, \??\, a /, a doubled separator, a . or ..), is
+    // dropped as it's read. Told by its text alone, never on disk: the load runs as the window opens, and Windows' own read
+    // of a path reads the disk for a ~ in it (round 18). Rounds 13–21 each found another spelling Windows refuses, kept and
+    // read "can't be reached" for good: what Aperture writes is the one form there is to keep. A device's name (NUL) is read
+    // as the device only by some Windows, and is found out at the folder's use, off the UI thread (round 21, R N-3).
     private static bool IsTheFormApertureWrites(string path)
     {
         if (path.Length >= LongestPath)
             return false;
         string[] names;
-        int below;
+        int rootNames;
         if (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] == '\\')
         {
             names = path.Length == 3 ? [] : path[3..].Split('\\'); // D:\ and the folders below it
-            below = names.Length;
+            rootNames = 0;
         }
         else if (path.StartsWith(@"\\", StringComparison.Ordinal))
         {
             names = path[2..].Split('\\'); // the server, the share, and the folders below them
             if (names.Length < 2)
                 return false; // a server with no share
-            below = names.Length - 2;
+            rootNames = 2;
         }
         else
         {
             return false;
         }
-        return below <= MostLevels && names.All(IsAName);
+        if (names.Length - rootNames > MostLevels)
+            return false;
+        for (var i = 0; i < names.Length; i++)
+            if (!IsAName(names[i], last: i == names.Length - 1, belowTheRoot: i >= rootNames))
+                return false;
+        return true;
     }
 
-    private static bool IsAName(string name) =>
-        name.Length is > 0 and <= LongestName && name.IndexOfAny(NotInAName) < 0 && name[^1] is not ('.' or ' ');
+    // A name Windows reads as written where it stands: not empty, no character it doesn't allow in a name, at most 255, not
+    // "." or "..". Its trailing dots and spaces Windows reads away only from the last name (review round 21, R N-1: "Trips \Rome"
+    // and "Trips..\Rome" are read as written, a NAS folder made on a Mac); before the last, it reads away a name's one last
+    // dot after anything but a dot ("Trips.\Rome" is "Trips\Rome"), but not in a share's server or share ("\\nas.\photos").
+    private static bool IsAName(string name, bool last, bool belowTheRoot)
+    {
+        if (name.Length is 0 or > LongestName || name.IndexOfAny(NotInAName) >= 0 || name is "." or "..")
+            return false;
+        if (last)
+            return name[^1] is not ('.' or ' ');
+        return !belowTheRoot || name[^1] != '.' || name[^2] == '.';
+    }
 
     // A string, unless it's one .NET can't read (half a surrogate pair, escaped): then none.
     private static string? TryString(JsonElement value)
@@ -183,9 +200,9 @@ public sealed class AppPrefsStore
 
     // Each entry that's sound, merged as the history merges them (case twins one folder), the newest kept. Dropped (R5): one
     // of the wrong kind; one .NET can't read (review round 13, R F-2: a key it can't read passes alone, as at the top); and
-    // one not in the form Aperture writes a recent folder in (IsTheFormApertureWrites). All read as text: the load never
-    // touches the disk. A folder Windows reads as another for any other reason (a device's name) is found out at its use,
-    // off the UI thread, and dropped then.
+    // one not used, or not dated (uses under 1, a time before 0); and one not in the form Aperture writes a recent folder in
+    // (IsTheFormApertureWrites). All read as text: the load never touches the disk. A folder Windows reads as another for
+    // any other reason (a device's name, in it or above it) is found out at its use, off the UI thread, and dropped then.
     private static IReadOnlyList<MoveDestinationUse> Destinations(JsonElement array)
     {
         var entries = new List<MoveDestinationUse>();

@@ -1651,10 +1651,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     internal Func<string, FolderPresence> LookAtFolder { get; set; } = FolderLook.Of;
 
     /// <summary>
-    /// The first name Windows reads as another in a folder's path, or null (<see cref="FileMoves.NameReadAsAnother"/>); a
-    /// seam. It can read the disk (a ~ in the path: review round 18, R F-1).
+    /// The first name Windows reads as another in a folder's path or above it, or null
+    /// (<see cref="FileMoves.FolderNameReadAsAnother"/>; review round 21, R N-3); a seam. It can read the disk (a ~ in the
+    /// path: review round 18, R F-1).
     /// </summary>
-    internal Func<string, string?> ReadAsAnother { get; set; } = FileMoves.NameReadAsAnother;
+    internal Func<string, string?> ReadAsAnother { get; set; } = FileMoves.FolderNameReadAsAnother;
 
     /// <summary>Asks whether to go on with a move out of what this library indexes. Settable for tests.</summary>
     internal Func<string, bool> ConfirmMove { get; set; } = ConfirmWithDialog;

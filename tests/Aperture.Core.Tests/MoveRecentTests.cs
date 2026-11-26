@@ -276,6 +276,26 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void ARecentFolderThroughADevicesName_IsSaidAndDropped()
+    {
+        // Review round 21, R N-3: Windows reads "NUL" as the device only as a path's last name, so "…\NUL\Trips" read as
+        // itself; and the look, finding no Trips, looked at "…\NUL" alone, opened the device, and said "can't be reached"
+        // at every use, for good. The folder above is read as Windows reads it: said, and dropped.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var odd = f.Outside.Combine("NUL", "Trips");
+            f.Remember(f.Trips, odd);
+
+            f.MoveToRecent(odd, "a.jpg");
+
+            Assert.Equal(MainViewModel.NothingMovedInto("NUL"), Assert.Single(f.Summaries));
+            Assert.Equal([f.Trips], f.History);
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
     public void ARecentFolderGone_IsSaidAndDropped_BeforeAnyQuestion()
     {
         Sta.Run(() =>

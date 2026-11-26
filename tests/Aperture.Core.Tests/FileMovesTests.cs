@@ -1212,6 +1212,27 @@ public class FileMovesTests : IDisposable
         Assert.Equal(name, FileMoves.NameReadAsAnother(path));
     }
 
+    [Theory]
+    [InlineData(@"C:\Photos\NUL\Trips", "NUL", true)] // review round 21, R N-3: the folder above, read alone, is the device
+    [InlineData(@"C:\Photos\nul \Trips", "nul ", true)]
+    [InlineData(@"C:\Photos\nul.\Trips", "nul.", false)] // its one dot read away: the whole path's read finds it
+    [InlineData(@"C:\NUL\a\b", "NUL", true)]
+    [InlineData(@"C:\Photos\NUL", "NUL", true)] // the last name, as the whole path's read finds it
+    [InlineData(@"C:\Photos\NULL\Trips", null, false)]
+    [InlineData(@"C:\Photos\Trips \Rome", null, false)] // read as written before the last (R N-1)
+    [InlineData(@"C:\Photos\Trips.\Rome", "Trips.", false)]
+    [InlineData(@"\\nas\photos\NUL\Trips", null, false)] // a share's names aren't devices
+    [InlineData(@"D:\", null, false)]
+    [InlineData(@"\\nas\photos", null, false)]
+    [InlineData("C:\\Photos\\a\0b\\Trips", null, false)] // not a path Windows takes at all: said where it's used
+    public void AFolderNameReadAsAnother_IsFoundInTheFolderOrAnyAboveIt(string folder, string? name, bool onlyWhereNulIsADevice)
+    {
+        // Where Windows reads "C:\x\NUL" as itself (none known), a path through it is read as written too.
+        var nulIsADevice = Path.GetFullPath(@"C:\x\NUL").StartsWith(@"\\.\", StringComparison.Ordinal);
+
+        Assert.Equal(onlyWhereNulIsADevice && !nulIsADevice ? null : name, FileMoves.FolderNameReadAsAnother(folder));
+    }
+
     [Fact]
     public void ADriveAlone_IsReadAsTheFolderItsIn()
     {

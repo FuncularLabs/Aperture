@@ -286,6 +286,41 @@ public sealed class FileMoves(ApertureDatabase database)
         return read.Length == given.Length ? null : path;
     }
 
+    /// <summary>
+    /// As <see cref="NameReadAsAnother"/>, for a folder Move to is given, with each folder above it read alone too (0.9.3
+    /// review round 21, R N-3): Windows reads a device's name (NUL) as the device only as a drive path's last name, so a
+    /// path through one reads as itself; but the folder above it, read alone (as the look at a folder that isn't there reads
+    /// it), is the device, and the look said "can't be reached" for good. Each name before the last is read alone at the
+    /// drive's root: one short read a name, not one of every folder's whole path (a ~ in it reads the disk: round 18). A
+    /// share's names Windows never reads as a device.
+    /// </summary>
+    public static string? FolderNameReadAsAnother(string folder)
+    {
+        if (NameReadAsAnother(folder) is { } name)
+            return name;
+        var root = Path.GetPathRoot(folder);
+        if (root is not { Length: 3 } || root[1] != ':')
+            return null; // not a drive's path
+        var names = NamesOf(folder[3..]);
+        for (var i = 0; i < names.Length - 1; i++)
+            if (!IsReadOnItsDrive(root, names[i]))
+                return names[i];
+        return null;
+    }
+
+    // Whether a name, read alone at a drive's root (C:\NUL), is read on that drive, not as a device (\\.\NUL).
+    private static bool IsReadOnItsDrive(string root, string name)
+    {
+        try
+        {
+            return Path.GetFullPath(root + name).StartsWith(root[..2], StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            return true; // not a name Windows takes at all: said where it's used, as the whole path's is
+        }
+    }
+
     private static string[] NamesOf(string path) => path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
 
     // A path in the spelling it was given, where GetFullPath's differs from it only in case: the tags are kept under the
