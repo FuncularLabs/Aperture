@@ -1807,7 +1807,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 [.. targets.Select(t => new MoveRequest(t.FullPath, t.Item.RootId, t.Item.RelPath))], at.FolderPath, at.RootId);
             // The history first: a move that finishes as the library is switched is remembered too (R2). (At exit the window
             // waits for the library on the UI thread: this never runs then, and the folder isn't remembered.)
-            await RememberDestinationAsync(at.FolderPath, moves);
+            var unreachable = await RememberDestinationAsync(at.FolderPath, moves);
             if (_closing)
                 return;
 
@@ -1823,7 +1823,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 if (!paused && !_library.IsWatching(rootId) && Roots.FirstOrDefault(r => r.Id == rootId) is { } rootVm)
                     _ = IndexRootAsync(rootVm.Model, watchAfter: false); // a watched folder follows by its watcher
             }
-            if (MoveSummary(moves, at.FolderPath) is { } summary)
+            if (unreachable)
+                ShowMoveSummary($"Nothing was moved: the folder “{NameOf(at.FolderPath)}” can't be reached right now (its drive or share may be away).");
+            else if (MoveSummary(moves, at.FolderPath) is { } summary)
                 ShowMoveSummary(summary);
         }
         catch (ObjectDisposedException) when (_closing)
@@ -1985,13 +1987,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // Move to's history after a move (0.9.3 item 2): a folder that took a file is remembered; one every file found gone is
     // forgotten, if it's gone and not just out of reach (looked at off the UI thread: review round 5, R nit 2); a move that
     // moved nothing for any other reason changes nothing.
-    private async Task RememberDestinationAsync(string folder, IReadOnlyList<FileMove> moves)
+    // True when every file found the folder gone but it's only out of reach (said so, not "isn't there any more").
+    private async Task<bool> RememberDestinationAsync(string folder, IReadOnlyList<FileMove> moves)
     {
         if (moves.Any(m => m.Outcome is MoveOutcome.Moved or MoveOutcome.MovedTagsBehind))
+        {
             Prefs.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, folder, DateTime.UtcNow.Ticks) });
-        else if (moves.Count > 0 && moves.All(m => m.Outcome == MoveOutcome.DestinationGone)
-                 && await Task.Run(() => FolderLook.Of(folder)) == FolderPresence.Gone)
+            return false;
+        }
+        if (moves.Count == 0 || !moves.All(m => m.Outcome == MoveOutcome.DestinationGone))
+            return false;
+        var presence = await Task.Run(() => FolderLook.Of(folder));
+        if (presence == FolderPresence.Gone)
             ForgetDestination(folder);
+        return presence == FolderPresence.OutOfReach;
     }
 
     private void ForgetDestination(string folder) =>

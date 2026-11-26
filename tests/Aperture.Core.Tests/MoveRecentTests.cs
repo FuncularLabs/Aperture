@@ -212,6 +212,24 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void AFolderPickedOnAShareThatCantBeReached_IsKept_AndSaid()
+    {
+        // The move's own "the folder's gone" (every file DestinationGone) is looked at too: out of reach is kept and said so.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var away = @"\\no-such-host.invalid\share\Trips";
+            f.Remember(away);
+
+            f.PickAndMove(away, "a.jpg"); // picked, not chosen from the recent folders: no look before the move
+
+            Assert.Contains(away, f.History);
+            Assert.Equal("Nothing was moved: the folder “Trips” can't be reached right now (its drive or share may be away).", f.Summaries[^1]);
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
     public void AFolderGoneDuringTheMove_IsDropped()
     {
         Sta.Run(() =>

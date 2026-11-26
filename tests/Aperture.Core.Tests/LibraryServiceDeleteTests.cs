@@ -464,6 +464,31 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
+    public async Task ADeletedFileWhoseDriveGoesAway_BeforeTheRowGoes_KeepsItsRow()
+    {
+        // Review round 5, R-1 (sweep 7): away isn't gone when the rows go either: its row stays for the folder's next run
+        // once the drive is back.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var away = false;
+        var settled = 0;
+        f.Library.DeletedRowsSettled += (_, _) => Interlocked.Increment(ref settled);
+        f.Library.ReadAttributes = path => away && path.StartsWith(f.Photos.Path, StringComparison.OrdinalIgnoreCase)
+            ? throw new IOException("The network path was not found.")
+            : File.GetAttributes(path);
+        using (HoldTheLibrary(f.Library))
+        {
+            var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome);
+            away = true; // the drive goes before the library is free
+        }
+
+        Assert.True(Eventually(() => Volatile.Read(ref settled) > 0));
+        Assert.True(DbRows.Has(f.Library, "a.jpg"));
+    }
+
+    [Fact]
     public async Task AShutdown_StopsTheRetries()
     {
         using var f = new Fixture("a.jpg");
