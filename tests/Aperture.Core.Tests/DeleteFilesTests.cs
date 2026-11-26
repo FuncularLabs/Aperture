@@ -268,6 +268,44 @@ public class DeleteFilesTests
     }
 
     [Fact]
+    public void AFileRestored_AfterABusyDelete_ShowsAgain()
+    {
+        // The files kept out after a busy delete are kept out only until a read of the library no longer has them: one
+        // restored from the Recycle Bin later, and indexed again, shows.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(300);
+            f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+            var held = f.Library.Database.OpenMetadata();
+            using (var begin = held.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE;";
+                begin.ExecuteNonQuery();
+            }
+            try
+            {
+                f.Delete("a.jpg");
+            }
+            finally
+            {
+                using var rollback = held.CreateCommand();
+                rollback.CommandText = "ROLLBACK;";
+                rollback.ExecuteNonQuery();
+                held.Dispose();
+            }
+            Assert.True(Sta.PumpUntil(() => f.Library.GetUnion().All(r => r.Item.FileName != "a.jpg"), Wait));
+            f.Vm.RefreshView(); // a read without it
+
+            TestImages.Write(f.PathOf("a.jpg"), 32, 24); // restored
+            f.Library.IndexRoot(f.Tile("b.jpg").Row.Item.RootId is var id ? f.Library.GetRoots().Single(r => r.Id == id) : null!);
+            f.Vm.RefreshView();
+
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Any(t => t.FileName == "a.jpg"), Wait), "the restored file stays hidden");
+        });
+    }
+
+    [Fact]
     public void ABusyLibrary_StillDropsTheTiles()
     {
         // X5: the library too busy to drop the rows (another writer holds it), the files are gone all the same: the grid
