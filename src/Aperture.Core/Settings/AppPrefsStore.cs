@@ -118,17 +118,21 @@ public sealed class AppPrefsStore
         var root = Path.GetPathRoot(path) ?? "";
         return path[root.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .Concat(ShareNames(root))
-            .Any(name => name.IndexOfAny(NotInAName) >= 0);
+            .Any(name => name.Length > LongestName || name.IndexOfAny(NotInAName) >= 0);
     }
 
-    // A share's root, \\server\share or \\?\UNC\server\share: its server and share names; none for any other root (C:\,
-    // \\?\C:\, \\.\C:\).
+    // The longest name any of Windows' volumes takes (NTFS, exFAT, FAT32, ReFS): a longer one is refused as a bad name,
+    // which a look reads as out of reach, for good (review round 16, R F-2).
+    private const int LongestName = 255;
+
+    // A share's root, however it's spelt (\\server\share, \\?\UNC\server\share, \\.\UNC\server\share, \??\UNC\server\share:
+    // review round 16, R F-1): its server and share names; none for any other root (C:\, \\?\C:\, \\.\C:\).
     private static string[] ShareNames(string root)
     {
-        var r = root.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
-        var names = r.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? r[8..]
-            : r.StartsWith(@"\\?\", StringComparison.Ordinal) || r.StartsWith(@"\\.\", StringComparison.Ordinal) ? null
-            : r.StartsWith(@"\\", StringComparison.Ordinal) ? r[2..]
+        string[] uncs = [@"\\?\UNC\", @"\\.\UNC\", @"\??\UNC\"];
+        var names = uncs.FirstOrDefault(u => root.StartsWith(u, StringComparison.OrdinalIgnoreCase)) is { } unc ? root[unc.Length..]
+            : root.StartsWith(@"\\?\", StringComparison.Ordinal) || root.StartsWith(@"\\.\", StringComparison.Ordinal) ? null
+            : root.StartsWith(@"\\", StringComparison.Ordinal) ? root[2..]
             : null;
         return names?.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries) ?? [];
     }

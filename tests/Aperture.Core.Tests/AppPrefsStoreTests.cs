@@ -102,7 +102,13 @@ public class AppPrefsStoreTests
               {"path": "\\\\server\\sha?re\\x", "uses": 2, "lastUsed": {{T}}},
               {"path": "\\\\?\\UNC\\se*ver\\share\\x", "uses": 2, "lastUsed": {{T}}},
               {"path": "\\\\?\\UNC\\server\\share\\Kept", "uses": 1, "lastUsed": {{T - 5}}},
-              {"path": "\\\\.\\C:\\Dot", "uses": 1, "lastUsed": {{T - 6}}}
+              {"path": "\\\\.\\C:\\Dot", "uses": 1, "lastUsed": {{T - 6}}},
+              {"path": "\\\\.\\UNC\\se*ver\\share\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\.\\UNC\\server\\sha?re\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\??\\UNC\\se*ver\\share\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\.\\UNC\\server\\share\\Kept", "uses": 1, "lastUsed": {{T - 7}}},
+              {"path": "C:\\{{new string('a', 256)}}\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\{{new string('b', 255)}}", "uses": 1, "lastUsed": {{T - 8}}}
             ]}
             """);
 
@@ -110,8 +116,11 @@ public class AppPrefsStoreTests
         // A sound entry with an extra key .NET can't read keeps what it can: that key passes alone, as at the top. A name
         // Windows doesn't allow (<, *, ?, ") is dropped (review round 14, R-3); a long path's \\?\ keeps its ?.
         // A path written with forward slashes is split on them too: kept (review round 15, R F-2).
-        // A share's server and share names are names too: a * or ? in them is dropped (review round 15, D F3).
-        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long", "C:/Photos/Trips", @"\\?\UNC\server\share\Kept", @"\\.\C:\Dot"],
+        // A share's server and share names are names too: a * or ? in them is dropped (review round 15, D F3), however the
+        // share is spelt (\\.\UNC\, \??\UNC\: review round 16, R F-1). A name longer than any volume takes (255) is dropped
+        // (review round 16, R F-2).
+        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long", "C:/Photos/Trips", @"\\?\UNC\server\share\Kept", @"\\.\C:\Dot",
+                @"\\.\UNC\server\share\Kept", @"C:\" + new string('b', 255)],
             read.MoveDestinations.Select(d => d.Path));
     }
 
@@ -132,14 +141,27 @@ public class AppPrefsStoreTests
 
         Assert.Equal([@"C:\Good"], Load(json).MoveDestinations.Select(d => d.Path));
 
-        // At the length they throw at, dropped; one shorter, kept (review round 15).
-        var at = @"C:\" + new string('a', 32_767 - 3);
-        var under = @"C:\" + new string('b', 32_766 - 3);
+        // At the length they throw at, dropped; one shorter, kept (review round 15). Each made of names a volume takes (none
+        // over 255: review round 16).
+        var at = PathOfLength(32_767, 'a');
+        var under = PathOfLength(32_766, 'b');
+        Assert.Equal(32_767, at.Length);
+        Assert.Equal(32_766, under.Length);
         var edge = System.Text.Json.JsonSerializer.Serialize(new
         {
             moveDestinations = new[] { new { path = at, uses = 1, lastUsed = T }, new { path = under, uses = 1, lastUsed = T - 1 } },
         });
         Assert.Equal([under], Load(edge).MoveDestinations.Select(d => d.Path));
+    }
+
+    // A path of exactly n characters on C:, its names 200 characters each but the last (at most 255).
+    private static string PathOfLength(int n, char c)
+    {
+        var path = new System.Text.StringBuilder(@"C:\");
+        while (n - path.Length > 255)
+            path.Append(c, 200).Append('\\');
+        path.Append(c, n - path.Length);
+        return path.ToString();
     }
 
     [Fact]

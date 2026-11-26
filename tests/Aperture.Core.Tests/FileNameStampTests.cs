@@ -66,6 +66,8 @@ public class FileNameStampTests
     [InlineData("Screen Recording 2026-11-14 at 6.36.12\u202FPM.mov")] // (review round 15, R F-1)
     [InlineData("WhatsApp Image 2026-11-14 at 6.36.12\u202FPM.jpeg")]
     [InlineData("2026-11-14\u00A018.36.12.jpg")]                        // a no-break space
+    [InlineData("IMG_1234\u00A0B.jpg")]                                 // …beside a digit too (review round 16, R F-3)
+    [InlineData("IMG_1234\u202FB.jpg")]
     [InlineData("IMG_1234 (2).jpg")]                   // a copy's counter
     [InlineData("IMG_1234~2.jpg")]
     [InlineData("IMG_1234-B.jpg")]                     // …one separator from it, whichever (review round 6, R N-3)
