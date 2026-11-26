@@ -38,7 +38,7 @@ public static partial class FileNameStamp
     public static bool IsJustAStamp(string fileName)
     {
         var name = Path.GetFileNameWithoutExtension(fileName ?? "");
-        if (name.Any(c => !char.IsLetter(c) && !char.IsDigit(c) && c is not ('_' or '-' or '.' or ' ' or '(' or ')' or '~')))
+        if (name.Any(c => !char.IsLetter(c) && !char.IsDigit(c) && !IsSeparator(c) && c is not ('(' or ')' or '~')))
             return false;
         var hasDigits = name.Any(char.IsDigit);
         foreach (Match run in Letters().Matches(name))
@@ -62,8 +62,12 @@ public static partial class FileNameStamp
         if (char.IsDigit(name[i]))
             return true;
         var next = i + step;
-        return name[i] is '_' or '-' or '.' or ' ' && next >= 0 && next < name.Length && char.IsDigit(name[next]);
+        return IsSeparator(name[i]) && next >= 0 && next < name.Length && char.IsDigit(name[next]);
     }
+
+    // _, -, . and any space: the narrow no-break one macOS 13 puts before a 12-hour time's AM or PM, a no-break space
+    // (review round 15, R F-1: read as "something else", every Mac screenshot had a name line).
+    private static bool IsSeparator(char c) => c is '_' or '-' or '.' || char.IsWhiteSpace(c);
 
     [GeneratedRegex(@"\p{L}+")]
     private static partial Regex Letters();

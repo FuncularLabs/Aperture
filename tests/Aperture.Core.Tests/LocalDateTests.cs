@@ -15,8 +15,17 @@ namespace Aperture.Core.Tests;
 /// no taken date sorts as many hours away as the PC is from UTC. The CI runners are in UTC, where the two are one, so each
 /// test sets a zone of its own (<see cref="LocalClock.Use"/>).
 /// </summary>
-public class LocalDateTests
+public class LocalDateTests : IDisposable
 {
+    // The expected texts are en-US's (the time's separator, the Gregorian year): a PC set to another culture (fi-FI writes
+    // 20.44, th-TH the year 2569) reads them in its own (review round 15, R F-3), as the suite's other such classes pin.
+    private readonly System.Globalization.CultureInfo _culture = System.Globalization.CultureInfo.CurrentCulture;
+
+    public LocalDateTests() =>
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+
+    public void Dispose() => System.Globalization.CultureInfo.CurrentCulture = _culture;
+
     private static readonly TimeZoneInfo Central = TimeZoneInfo.CreateCustomTimeZone("Test UTC-6", TimeSpan.FromHours(-6), "Test UTC-6", "Test UTC-6");
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.CreateCustomTimeZone("Test UTC+9", TimeSpan.FromHours(9), "Test UTC+9", "Test UTC+9");
 

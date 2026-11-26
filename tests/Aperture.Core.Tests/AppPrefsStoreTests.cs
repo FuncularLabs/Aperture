@@ -96,14 +96,23 @@ public class AppPrefsStoreTests
               {"path": "C:\\Trips\\a?b", "uses": 2, "lastUsed": {{T}}},
               {"path": "C:\\a\"b", "uses": 2, "lastUsed": {{T}}},
               {"path": "\\\\ser|ver\\share\\x", "uses": 2, "lastUsed": {{T}}},
-              {"path": "\\\\?\\C:\\Long", "uses": 1, "lastUsed": {{T - 3}}}
+              {"path": "\\\\?\\C:\\Long", "uses": 1, "lastUsed": {{T - 3}}},
+              {"path": "C:/Photos/Trips", "uses": 1, "lastUsed": {{T - 4}}},
+              {"path": "\\\\se*ver\\share\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\server\\sha?re\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\UNC\\se*ver\\share\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\UNC\\server\\share\\Kept", "uses": 1, "lastUsed": {{T - 5}}},
+              {"path": "\\\\.\\C:\\Dot", "uses": 1, "lastUsed": {{T - 6}}}
             ]}
             """);
 
         Assert.False(read.AskBeforeDeleting);
         // A sound entry with an extra key .NET can't read keeps what it can: that key passes alone, as at the top. A name
         // Windows doesn't allow (<, *, ?, ") is dropped (review round 14, R-3); a long path's \\?\ keeps its ?.
-        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long"], read.MoveDestinations.Select(d => d.Path));
+        // A path written with forward slashes is split on them too: kept (review round 15, R F-2).
+        // A share's server and share names are names too: a * or ? in them is dropped (review round 15, D F3).
+        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long", "C:/Photos/Trips", @"\\?\UNC\server\share\Kept", @"\\.\C:\Dot"],
+            read.MoveDestinations.Select(d => d.Path));
     }
 
     [Fact]
@@ -122,6 +131,15 @@ public class AppPrefsStoreTests
         });
 
         Assert.Equal([@"C:\Good"], Load(json).MoveDestinations.Select(d => d.Path));
+
+        // At the length they throw at, dropped; one shorter, kept (review round 15).
+        var at = @"C:\" + new string('a', 32_767 - 3);
+        var under = @"C:\" + new string('b', 32_766 - 3);
+        var edge = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            moveDestinations = new[] { new { path = at, uses = 1, lastUsed = T }, new { path = under, uses = 1, lastUsed = T - 1 } },
+        });
+        Assert.Equal([under], Load(edge).MoveDestinations.Select(d => d.Path));
     }
 
     [Fact]

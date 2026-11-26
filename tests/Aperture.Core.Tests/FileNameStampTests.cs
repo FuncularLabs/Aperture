@@ -60,6 +60,12 @@ public class FileNameStampTests
     [InlineData("٢٠٢٦-١١-١٤ ١٨.٣٦.١٢.jpg")]            // …with its time (review round 14, D F1)
     [InlineData("۲۰۲۶۱۱۱۴_۱۸۳۶۱۲.jpg")]                // Persian digits
     [InlineData("٢٠٢٦-١١-١٤T١٨.٣٦.jpg")]                // an ISO stamp's T beside them, as beside 0-9
+    [InlineData("٢٠٢٦-١١-١٤ at ٦.٣٦.١٢ PM.png")]       // after-stamp words with them alone (review round 15, R F-2)
+    [InlineData("IMG_١٢٣٤-B.jpg")]                     // a letter one separator from them
+    [InlineData("Screenshot 2026-11-14 at 6.36.12\u202FPM.png")]       // macOS 13+: a narrow no-break space before PM
+    [InlineData("Screen Recording 2026-11-14 at 6.36.12\u202FPM.mov")] // (review round 15, R F-1)
+    [InlineData("WhatsApp Image 2026-11-14 at 6.36.12\u202FPM.jpeg")]
+    [InlineData("2026-11-14\u00A018.36.12.jpg")]                        // a no-break space
     [InlineData("IMG_1234 (2).jpg")]                   // a copy's counter
     [InlineData("IMG_1234~2.jpg")]
     [InlineData("IMG_1234-B.jpg")]                     // …one separator from it, whichever (review round 6, R N-3)
