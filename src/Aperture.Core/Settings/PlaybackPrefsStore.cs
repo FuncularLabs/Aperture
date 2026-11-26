@@ -51,18 +51,22 @@ public sealed class PlaybackPrefsStore
             var loop = PlaybackPrefs.Default.Loop;
             foreach (var property in doc.RootElement.EnumerateObject())
             {
-                // One value at a time, any case: what's there and of the right kind is kept, the rest is the default.
-                if (string.Equals(property.Name, "muted", StringComparison.OrdinalIgnoreCase))
+                // One value at a time, any case: what's there and of the right kind is kept, the rest is the default. A key
+                // JSON allows and .NET can't read (half a surrogate pair, escaped) passes alone (0.9.3 review round 14, R-1:
+                // it threw as the window opened, and Aperture didn't start).
+                if (!TryName(property, out var name))
+                    continue;
+                if (string.Equals(name, "muted", StringComparison.OrdinalIgnoreCase))
                 {
                     if (property.Value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)
                         muted = property.Value.GetBoolean();
                 }
-                else if (string.Equals(property.Name, "loop", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(name, "loop", StringComparison.OrdinalIgnoreCase))
                 {
                     if (property.Value.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)
                         loop = property.Value.GetBoolean();
                 }
-                else if (string.Equals(property.Name, "volume", StringComparison.OrdinalIgnoreCase)
+                else if (string.Equals(name, "volume", StringComparison.OrdinalIgnoreCase)
                          && property.Value.ValueKind == System.Text.Json.JsonValueKind.Number
                          && property.Value.TryGetDouble(out var v) && double.IsFinite(v))
                 {
@@ -75,6 +79,21 @@ public sealed class PlaybackPrefsStore
                                    or ArgumentException or NotSupportedException)
         {
             return PlaybackPrefs.Default; // missing, unreadable or not JSON: never played
+        }
+    }
+
+    // A property's name, unless it's one .NET can't read as a string (half a surrogate pair, escaped).
+    private static bool TryName(System.Text.Json.JsonProperty property, out string name)
+    {
+        try
+        {
+            name = property.Name;
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            name = "";
+            return false;
         }
     }
 

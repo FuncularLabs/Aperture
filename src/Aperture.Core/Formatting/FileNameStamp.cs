@@ -32,15 +32,15 @@ public static partial class FileNameStamp
     /// in it is a camera's word (<see cref="Boilerplate"/>; <see cref="AfterAStamp"/> only in a name with a stamp or a
     /// counter), or a single Latin letter beside a digit, or one separator from one (the T of an ISO stamp, the E of an
     /// iPhone edit, DJI's _D); digits (the
-    /// stamp, a counter) and separators say nothing. A name with digits and no letters is a stamp or a counter; one with
-    /// neither but something else (🎂, ★★★, #) is a name (review round 13, R N-1).
+    /// stamp, a counter, in any script's digits) and separators say nothing, nor do a counter's brackets and tilde. Anything
+    /// else (🎂, ★★★, #, with a counter or a year or without) says something: a name (review rounds 13–14).
     /// </summary>
     public static bool IsJustAStamp(string fileName)
     {
         var name = Path.GetFileNameWithoutExtension(fileName ?? "");
-        var hasDigits = name.Any(char.IsAsciiDigit);
-        if (!hasDigits && !Letters().IsMatch(name) && name.Any(c => c is not ('_' or '-' or '.' or ' ')))
+        if (name.Any(c => !char.IsLetter(c) && !char.IsDigit(c) && c is not ('_' or '-' or '.' or ' ' or '(' or ')' or '~')))
             return false;
+        var hasDigits = name.Any(char.IsDigit);
         foreach (Match run in Letters().Matches(name))
         {
             var word = run.Value;
@@ -59,10 +59,10 @@ public static partial class FileNameStamp
     {
         if (i < 0 || i >= name.Length)
             return false;
-        if (char.IsAsciiDigit(name[i]))
+        if (char.IsDigit(name[i]))
             return true;
         var next = i + step;
-        return name[i] is '_' or '-' or '.' or ' ' && next >= 0 && next < name.Length && char.IsAsciiDigit(name[next]);
+        return name[i] is '_' or '-' or '.' or ' ' && next >= 0 && next < name.Length && char.IsDigit(name[next]);
     }
 
     [GeneratedRegex(@"\p{L}+")]

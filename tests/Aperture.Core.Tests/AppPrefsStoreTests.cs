@@ -90,13 +90,53 @@ public class AppPrefsStoreTests
               {"path": "C:\\x\u0000y", "uses": 2, "lastUsed": {{T}}},
               {"path": "C:\\a|b", "uses": 2, "lastUsed": {{T}}},
               {"path": "C:\\Also good", "uses": 1, "lastUsed": {{T - 1}}},
-              {"path": "C:\\Sound", "uses": 1, "lastUsed": {{T - 2}}, "x\ud800": 1}
+              {"path": "C:\\Sound", "uses": 1, "lastUsed": {{T - 2}}, "x\ud800": 1},
+              {"path": "C:\\a<b", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\a*b", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\Trips\\a?b", "uses": 2, "lastUsed": {{T}}},
+              {"path": "C:\\a\"b", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\ser|ver\\share\\x", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\C:\\Long", "uses": 1, "lastUsed": {{T - 3}}}
             ]}
             """);
 
         Assert.False(read.AskBeforeDeleting);
-        // A sound entry with an extra key .NET can't read keeps what it can: that key passes alone, as at the top.
-        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound"], read.MoveDestinations.Select(d => d.Path));
+        // A sound entry with an extra key .NET can't read keeps what it can: that key passes alone, as at the top. A name
+        // Windows doesn't allow (<, *, ?, ") is dropped (review round 14, R-3); a long path's \\?\ keeps its ?.
+        Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long"], read.MoveDestinations.Select(d => d.Path));
+    }
+
+    [Fact]
+    public void APathLongerThanWindowsTakes_IsDropped()
+    {
+        // Review round 14, D F2: past 32,767 characters Windows' path calls throw (the tile menu's labels read it, at every
+        // right-click): it's dropped as it's read.
+        var tooLong = @"C:\" + string.Join(@"\", Enumerable.Repeat(new string('a', 200), 170));
+        var json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            moveDestinations = new[]
+            {
+                new { path = tooLong, uses = 1, lastUsed = T },
+                new { path = @"C:\Good", uses = 1, lastUsed = T - 1 },
+            },
+        });
+
+        Assert.Equal([@"C:\Good"], Load(json).MoveDestinations.Select(d => d.Path));
+    }
+
+    [Fact]
+    public void CaseTwinsUsedAsOftenAsCanBeCounted_AreOneFolder_AtTheMost()
+    {
+        // Review round 14, D F3: their uses summed are clamped at the most a count holds (unclamped, the sum overflowed
+        // out of the load).
+        var read = Load($$"""
+            {"moveDestinations": [
+              {"path": "C:\\Trips", "uses": 2147483647, "lastUsed": {{T}}},
+              {"path": "c:\\trips", "uses": 2147483647, "lastUsed": {{T - 1}}}
+            ]}
+            """);
+
+        Assert.Equal(int.MaxValue, Assert.Single(read.MoveDestinations).Uses);
     }
 
     [Fact]

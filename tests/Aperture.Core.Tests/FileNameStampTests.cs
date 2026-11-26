@@ -56,6 +56,12 @@ public class FileNameStampTests
     [InlineData("IMG_20180101_120000_HDR.jpg")]        // Android's HDR
     [InlineData("20261114_183612000_iOS.jpg")]         // an iPhone's, uploaded by OneDrive (review round 5, R nit 5)
     [InlineData("DJI_20231014123456_0001_D.JPG")]      // newer DJI: a letter after its counter
+    [InlineData("٢٠٢٦-١١-١٤.jpg")]                     // a stamp in Arabic-Indic digits is a stamp (review round 14, R-2)
+    [InlineData("٢٠٢٦-١١-١٤ ١٨.٣٦.١٢.jpg")]            // …with its time (review round 14, D F1)
+    [InlineData("۲۰۲۶۱۱۱۴_۱۸۳۶۱۲.jpg")]                // Persian digits
+    [InlineData("٢٠٢٦-١١-١٤T١٨.٣٦.jpg")]                // an ISO stamp's T beside them, as beside 0-9
+    [InlineData("IMG_1234 (2).jpg")]                   // a copy's counter
+    [InlineData("IMG_1234~2.jpg")]
     [InlineData("IMG_1234-B.jpg")]                     // …one separator from it, whichever (review round 6, R N-3)
     [InlineData("IMG_1234.B.jpg")]
     [InlineData("IMG_1234 B.jpg")]
@@ -80,6 +86,12 @@ public class FileNameStampTests
     [InlineData("🎂.jpg")]                                  // no letters, no digits, but something: a name (round 13, R N-1)
     [InlineData("★★★.png")]
     [InlineData("#.jpg")]
+    [InlineData("🎂 (1).jpg")]                              // …with a counter or a year too (review round 14, R-2)
+    [InlineData("★★★ 2019.png")]
+    [InlineData("#1.jpg")]
+    [InlineData("🎂 2.jpg")]                               // (review round 14, D F1)
+    [InlineData("2026-11-14 🎂.jpg")]
+    [InlineData("IMG_1234 ❤️.jpg")]
     [InlineData("東京.jpg")]                                // not Latin: still a name
     [InlineData("猫.jpg")]                                  // one letter, but not a stray Latin one
     [InlineData("猫1.jpg")]                                 // …nor beside a digit (review round 4, D nit 3e)

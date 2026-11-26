@@ -54,6 +54,22 @@ public class PlaybackPrefsStoreTests
     }
 
     [Fact]
+    public void AKeyDotNetCantRead_LeavesTheRest()
+    {
+        // Review round 14, R-1 (0.9.1's code, a file the batch reads): JSON allows half a surrogate pair escaped in a key,
+        // which .NET can't read: it threw out of the load as the window opened, so Aperture didn't start. It passes alone,
+        // as in preferences.json (round 13, R F-2).
+        using var dir = new TempDir();
+        var path = dir.Combine(PlaybackPrefsStore.FileName);
+        File.WriteAllText(path, """{"x\ud800": 1, "loop": true, "muted": false}""");
+
+        var read = new PlaybackPrefsStore(path).Load();
+
+        Assert.True(read.Loop);
+        Assert.False(read.Muted);
+    }
+
+    [Fact]
     public void Missing_IsNeverPlayed()
     {
         using var dir = new TempDir();

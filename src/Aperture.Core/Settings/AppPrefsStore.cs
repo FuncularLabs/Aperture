@@ -102,6 +102,22 @@ public sealed class AppPrefsStore
         }
     }
 
+    private static readonly char[] NotInAName = Path.GetInvalidFileNameChars();
+
+    // The longest path Windows' calls take (review round 14, D F2: past it they throw, and the tile menu's labels read it).
+    private const int LongestPath = 32_767;
+
+    // A character Windows doesn't allow in a path (a NUL, a control character, |), or in a folder's name after the path's
+    // root (<, >, ", *, ?, :): a long path's \\?\ keeps its ? (review round 14, R-3: the path's list alone let <, *, ? by).
+    private static bool HasACharacterWindowsDoesntAllow(string path)
+    {
+        if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            return true;
+        var root = Path.GetPathRoot(path) ?? "";
+        return path[root.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .Any(name => name.IndexOfAny(NotInAName) >= 0);
+    }
+
     // A string, unless it's one .NET can't read (half a surrogate pair, escaped): then none.
     private static string? TryString(JsonElement value)
     {
@@ -132,7 +148,8 @@ public sealed class AppPrefsStore
 
     // Each entry that's sound, merged as the history merges them (case twins one folder), the newest kept; a path that
     // isn't fully qualified would be read against whatever folder the process is in, so it's dropped, as is one holding a
-    // character Windows doesn't allow in a path (a NUL), or a path .NET can't read; a key it can't read passes alone, as at
+    // character Windows doesn't allow in a path or a folder's name (a NUL, <, *), one longer than Windows takes, or a path
+    // .NET can't read; a key it can't read passes alone, as at
     // the top (review round 13, R F-2).
     private static IReadOnlyList<MoveDestinationUse> Destinations(JsonElement array)
     {
@@ -158,7 +175,7 @@ public sealed class AppPrefsStore
                     last = t;
             }
             if (string.IsNullOrWhiteSpace(path) || uses is not > 0 || last is not >= 0
-                || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !IsFullyQualified(path))
+                || path.Length > LongestPath || HasACharacterWindowsDoesntAllow(path) || !IsFullyQualified(path))
                 continue;
             entries.Add(new MoveDestinationUse(path, uses.Value, last.Value));
         }

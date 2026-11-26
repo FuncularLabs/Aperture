@@ -442,6 +442,25 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void WhileMoving_MoveToAndDelete_AreUnavailable()
+    {
+        // X8 (review round 14, D F3): a recent folder too, not the item alone.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Remember(f.Trips);
+            var tile = f.Tile("b.jpg");
+            bool? available = null;
+            f.Library.MovingFile = _ => available ??= f.Vm.MoveToFolderCommand.CanExecute(new MoveToChoice(tile, f.Trips))
+                                                      || f.Vm.MoveToCommand.CanExecute(tile) || f.Vm.DeleteCommand.CanExecute(tile);
+
+            f.MoveToRecent(f.Trips, "a.jpg");
+
+            Assert.False(available);
+        });
+    }
+
+    [Fact]
     public void AMoveFinishingDuringASwitch_IsRemembered()
     {
         Sta.Run(() =>

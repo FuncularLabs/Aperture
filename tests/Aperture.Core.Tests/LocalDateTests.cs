@@ -1,4 +1,7 @@
+using Aperture.App.Services;
+using Aperture.App.ViewModels;
 using Aperture.Core.Formatting;
+using Aperture.Core.Library;
 using Aperture.Core.Models;
 using Aperture.Core.Settings;
 using Aperture.Core.Tests.Support;
@@ -204,6 +207,19 @@ public class LocalDateTests
         Assert.Equal(DateTimeKind.Local, item.ShownDate.Kind);
         Assert.Equal(CaptionFormatter.Format("{mtime:o}", item, ""), CaptionFormatter.Format("{date:o}", item, ""));
         Assert.Equal(CaptionFormatter.Format("{mtime:HH.mm K}", item, ""), CaptionFormatter.Format("{date:HH.mm K}", item, ""));
+    }
+
+    [Fact]
+    public void TheTooltip_AndThePreviewsTakenRow_ReadTheDateShown()
+    {
+        // Review round 14, D F3 (D4: "the caption, the tooltip and …"): both read the date shown, in the zone in force.
+        using var _ = LocalClock.Use(Odd);
+        using var data = new TempDir();
+        using var library = new LibraryService(data.Path);
+        var tile = new TileVm(FileTimed("screen.png", On14(20, 44), Odd), new ThumbnailService(library), "{name}", Annotation.Empty);
+
+        Assert.Contains("2026-11-14 20:44", tile.Tooltip);
+        Assert.Equal("2026-11-14 20:44", MainViewModel.BuildExif(tile).Single(r => r.Label == "Taken").Value);
     }
 
     [Fact]

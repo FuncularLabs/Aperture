@@ -1350,7 +1350,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             PreviewImage = image;
     }
 
-    private static List<MetaRow> BuildExif(TileVm? tile)
+    internal static List<MetaRow> BuildExif(TileVm? tile)
     {
         if (tile is null)
             return [];

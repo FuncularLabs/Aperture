@@ -795,6 +795,9 @@ public class DeleteFilesTests
                 Assert.True(Sta.PumpUntil(() => f.Shell.Calls.Count == 1, Wait));
                 f.Vm.MoveToCommand.Execute(f.Tile("b.jpg"));
                 Assert.False(f.Vm.IsMoving);
+                // Unavailable as well, both ways in (X8; review round 14, D F3): the item, and a recent folder.
+                Assert.False(f.Vm.MoveToCommand.CanExecute(f.Tile("b.jpg")));
+                Assert.False(f.Vm.MoveToFolderCommand.CanExecute(new MoveToChoice(f.Tile("b.jpg"), @"C:\Trips")));
             }
             finally
             {

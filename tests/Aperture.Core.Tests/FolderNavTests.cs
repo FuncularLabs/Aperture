@@ -134,8 +134,9 @@ public class FolderNavTests
             f.Vm.PrepareForClose();
 
             f.Vm.OpenFolderLocationCommand.Execute(top);
-            Assert.True(Sta.PumpUntil(() => Volatile.Read(ref looked), Wait), "not looked at"); // the look ran (round 13, R N-2)
-            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300)); // and what follows it
+            // The look, if it runs (one that returns before it is right too: review round 14, D R-3), and what follows it.
+            Sta.PumpUntil(() => Volatile.Read(ref looked), TimeSpan.FromSeconds(2));
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
 
             Assert.Empty(f.Shown);
         });
