@@ -409,22 +409,26 @@ public class ToolbarLayoutTests
             offset.AddValueChanged(popup, counted);
             try
             {
+                v.Window.FocusSearchBox = () => { }; // no real focus to lose (review round 9, D F-1: the class's note)
                 v.Window.SearchKey(Key.F, ModifierKeys.Control);
                 v.Window.SearchFocused = () => true; // held (see the class's note)
                 v.Vm.OpenQuickPicks();
                 Settle();
                 Assert.True(v.Vm.QuickPicksOpen);
+                Keyboard.ClearFocus(); // another window takes activation meanwhile: the picks stay open all the same
 
                 placed = 0;
                 v.Resize(1000);
                 Assert.True(v.Vm.QuickPicksOpen, "the picks closed as the window was resized");
                 Assert.True(placed > 0, "the picks weren't placed again under the box");
+                Assert.Equal(0d, popup.HorizontalOffset); // placed again where they were, not nudged along (review round 9, R F-2)
 
                 v.Vm.CloseQuickPicks();
                 Settle();
                 placed = 0;
                 v.Resize(1280);
                 Assert.Equal(0, placed);
+                Assert.Equal(0d, popup.HorizontalOffset);
             }
             finally
             {

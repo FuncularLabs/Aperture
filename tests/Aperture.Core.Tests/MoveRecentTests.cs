@@ -392,6 +392,24 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void ASelectionInTwoFolders_IsOfferedBoth()
+    {
+        // Review round 9, D N-2 (R3): only the folder every file is already in is left out; files in two folders aren't all
+        // in either.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var photos = f.Photos.Combine("Photos");
+            f.Remember(photos, f.Trips);
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Any(t => t.FileName == "t.jpg"), Wait));
+            var inTrips = f.Tiles.First(t => t.FileName == "t.jpg");
+            f.Vm.SetSelectedItems(new[] { f.Tile("a.jpg"), inTrips });
+
+            Assert.Equal([f.Trips, photos], f.Vm.MoveChoices(f.Tile("a.jpg")).Select(c => c.Path));
+        });
+    }
+
+    [Fact]
     public void TwoRecentFoldersOfOneName_AreToldApart()
     {
         Sta.Run(() =>

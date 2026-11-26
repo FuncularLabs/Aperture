@@ -28,6 +28,7 @@ public class FolderNavTests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             TestImages.Write(Disk.Combine("A", "Pictures", "a.jpg"), 32, 24);
             TestImages.Write(Disk.Combine("A", "Pictures", "Trips", "t.jpg"), 32, 24);
+            TestImages.Write(Disk.Combine("A", "Pictures", "Trips", "Paris", "p.jpg"), 32, 24);
             TestImages.Write(Disk.Combine("Dropbox", "Pictures", "d.jpg"), 32, 24);
             TestImages.Write(Disk.Combine("C", "Camera", "c.jpg"), 32, 24);
             Library = new LibraryService(Data.Path);
@@ -91,6 +92,28 @@ public class FolderNavTests
             top.IsExpanded = true;
 
             Assert.Equal(f.Disk.Combine("A", "Pictures", "Trips"), Assert.Single(top.Children).FullPath);
+        });
+    }
+
+    [Fact]
+    public void AFolderTwoLevelsDown_KnowsItsFullPath_AndOpensInItsParent()
+    {
+        // Review round 9, D N-1 (L1, O1): a folder's full path is its folder's path and its own path below the library's
+        // folder, every level down (one level down, its name alone is the same).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            top.IsExpanded = true;
+            var trips = Assert.Single(top.Children);
+            trips.IsExpanded = true;
+            var paris = Assert.Single(trips.Children);
+            var path = f.Disk.Combine("A", "Pictures", "Trips", "Paris");
+
+            Assert.Equal(path, paris.FullPath);
+            f.Vm.OpenFolderLocationCommand.Execute(paris);
+            Assert.True(Sta.PumpUntil(() => f.Shown.Count == 1, Wait));
+            Assert.Equal(path, f.Shown[0]);
         });
     }
 

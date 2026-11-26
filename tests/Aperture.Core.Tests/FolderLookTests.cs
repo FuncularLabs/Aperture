@@ -169,7 +169,7 @@ public class FolderLookTests
     public void AFailedLook_WhoseFolderAboveLists_IsOutOfReach()
     {
         // Review round 7, R N-1: a share's folder whose look fails for a moment ("the specified network name is no longer
-        // available") while the share itself still lists: no verdict, not "gone", and not climbed past. Windows reads a
+        // available") while the share itself still lists: no verdict, not "gone", its verdict not climbed past. Windows reads a
         // path's attributes past a folder's deny, so a failed or refused look is made through the reader.
         using var d = new TempDir();
         var trips = d.Combine("Trips");
