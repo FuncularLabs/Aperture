@@ -75,7 +75,7 @@ public sealed record MoveRequest(string Path, long? RootId = null, string? RelPa
 /// </summary>
 public sealed class FileMoves(ApertureDatabase database)
 {
-    private const int DefaultBusyTimeoutMs = 5000; // what ApertureDatabase gives every connection: restored before one goes back
+    internal const int DefaultBusyTimeoutMs = 5000; // what ApertureDatabase gives every connection: restored before one goes back
 
     // The attributes a moved file keeps; not Offline, Pinned, Unpinned and the like, a sync client's (round 2, R2-6).
     private const FileAttributes PlainAttributes =

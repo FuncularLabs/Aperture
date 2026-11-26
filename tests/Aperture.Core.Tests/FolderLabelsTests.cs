@@ -60,6 +60,14 @@ public class FolderLabelsTests
     }
 
     [Fact]
+    public void BoxAwayFromTheProfile_IsntACloudFolder()
+    {
+        // Review round 1, D nit 4: a folder named Box elsewhere is just a folder; as the cloud's, it would be "Box" for one
+        // and the other's parent's name for the other.
+        Assert.Equal([@"D:\Box\2019", @"E:\2019"], Labels(Paul, ("Pictures", @"D:\Box\2019\Pictures"), ("Pictures", @"E:\2019\Pictures")));
+    }
+
+    [Fact]
     public void OneDrive_ByItsOwnSetting_WhateverItsFolderIsCalled()
     {
         var context = new FolderContext(@"C:\Users\Paul", [@"D:\Sync\Personal", @"C:\Users\Paul\OneDrive - Contoso"]);

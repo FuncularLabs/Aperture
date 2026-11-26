@@ -220,8 +220,50 @@ public class DeleteFilesTests
             Assert.Contains(f.Tiles, t => t.FileName == "b.jpg");
             Assert.Contains(f.Tiles, t => t.FileName == "c.jpg");
             Assert.Equal(
-                "Deleted 1 of 3 files.\n\nNot deleted:\n• 1 — in use by another program\n• 1 — kept: you chose not to delete it for good",
+                "Deleted 1 of 3 files.\n\nNot deleted:\n• 1 — in use by another program\n• 1 — kept: you chose to keep it at Windows' warning",
                 Assert.Single(f.Summaries));
+        });
+    }
+
+    [Fact]
+    public void ABusyLibrary_TheDeletedTileStaysOut_AfterAReRead_AndTheRowGoesOnceItsFree()
+    {
+        // Review round 1, R-2: dropped from memory only, the tile came back with the next read of the rows (F5, a run's
+        // end), while the indexer held the library. It stays out until a read no longer has the row, and the library
+        // removes the row once it's free.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(300);
+            f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+            var held = f.Library.Database.OpenMetadata();
+            using (var begin = held.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE;";
+                begin.ExecuteNonQuery();
+            }
+            try
+            {
+                f.Delete("a.jpg");
+                f.Vm.RefreshView(); // F5: the rows read again, the row still there
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500));
+
+                Assert.Contains(f.Library.GetUnion(), r => r.Item.FileName == "a.jpg"); // the library still has it…
+                Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");            // …the grid doesn't show it
+            }
+            finally
+            {
+                using var rollback = held.CreateCommand();
+                rollback.CommandText = "ROLLBACK;";
+                rollback.ExecuteNonQuery();
+                held.Dispose();
+            }
+
+            Assert.True(Sta.PumpUntil(() => f.Library.GetUnion().All(r => r.Item.FileName != "a.jpg"), Wait), "the row wasn't removed once free");
+            f.Vm.RefreshView();
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+            Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
+            Assert.Contains(f.Tiles, t => t.FileName == "b.jpg");
         });
     }
 
@@ -421,7 +463,7 @@ public class DeleteFilesTests
     [Theory]
     [InlineData(DeleteOutcome.InUse, "in use by another program")]
     [InlineData(DeleteOutcome.AccessDenied, "Windows didn't allow it")]
-    [InlineData(DeleteOutcome.Kept, "kept: you chose not to delete it for good")]
+    [InlineData(DeleteOutcome.Kept, "kept: you chose to keep it at Windows' warning")]
     [InlineData(DeleteOutcome.TooLong, "its path is too long")]
     [InlineData(DeleteOutcome.Stopped, "not reached: Aperture stopped the delete")]
     [InlineData(DeleteOutcome.NameReadAsAnother, "Windows reads its name as another file's, so it wasn't touched")]

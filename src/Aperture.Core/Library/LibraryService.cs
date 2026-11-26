@@ -556,8 +556,11 @@ public sealed class LibraryService : IDisposable
                 try
                 {
                     var done = FileDeleter.Delete([.. files.Select(f => f.Path)], permanent, shell, owner, linked.Token);
-                    var gone = files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).SelectMany(f => f.Rows).ToList();
-                    return new DeleteResult(done, gone.Count == 0 || RemoveRows(gone));
+                    var deleted = files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).ToList();
+                    var removed = deleted.Count == 0 || RemoveRows([.. deleted.SelectMany(f => f.Rows)]);
+                    if (!removed)
+                        KeepRemoving(deleted); // the library was busy: the rows go once it's free (review round 1, R-2)
+                    return new DeleteResult(done, removed);
                 }
                 finally { linked.Dispose(); }
             });
@@ -567,8 +570,47 @@ public sealed class LibraryService : IDisposable
         }
     }
 
-    /// <summary>How long a delete waits for a busy library before leaving the rows to the folder's next run.</summary>
+    /// <summary>How long a delete waits for a busy library before trying again later (the connection's own wait included).</summary>
     internal TimeSpan DeleteBusyTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long between tries at a busy library's rows for deleted files.</summary>
+    internal TimeSpan DeleteRetryDelay { get; set; } = TimeSpan.FromSeconds(2);
+
+    // The deleted files' rows, tried again until the library is free (an index run holds it batch after batch), tracked as
+    // the delete was: a switch or exit stops it between tries. A file back on disk by then (restored from the Recycle Bin)
+    // keeps its row: it's its own again.
+    private void KeepRemoving(IReadOnlyList<DeleteRequest> deleted)
+    {
+        lock (_indexLock)
+        {
+            if (_shuttingDown)
+                return;
+            var stop = _shutdownCts.Token;
+            var task = Task.Run(async () =>
+            {
+                try
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        await Task.Delay(DeleteRetryDelay, stop).ConfigureAwait(false);
+                        var rows = deleted.Where(f => !File.Exists(f.Path)).SelectMany(f => f.Rows).ToList();
+                        if (rows.Count == 0 || RemoveRows(rows))
+                            return;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Shut down first: the folder's next run removes the rows.
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The library closed between tries.
+                }
+            });
+            _indexTasks.RemoveAll(t => t.IsCompleted);
+            _indexTasks.Add(task);
+        }
+    }
 
     // The deleted files' rows, each only where it was read, and their thumbnails; false when the library stayed busy (the
     // rows stay: the next run of their folder finds the files gone and removes them).
@@ -579,6 +621,9 @@ public sealed class LibraryService : IDisposable
         {
             using var conn = _db.OpenMetadata();
             conn.DefaultTimeout = Math.Max(1, (int)Math.Ceiling(DeleteBusyTimeout.TotalSeconds));
+            // The connection's own wait (5 s, ApertureDatabase) is the floor otherwise (review round 1, R nit 1); set back
+            // before the connection goes back to the pool, as FileMoves does.
+            using var wait = new BusyTimeout(conn, (long)DeleteBusyTimeout.TotalMilliseconds);
             using var tx = conn.BeginTransaction();
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
@@ -609,6 +654,31 @@ public sealed class LibraryService : IDisposable
             // A thumbnail left behind is pruned with the cache; the row is what the grid reads.
         }
         return true;
+    }
+
+    // A connection's busy wait for the while, then the library's own again.
+    private sealed class BusyTimeout : IDisposable
+    {
+        private readonly Microsoft.Data.Sqlite.SqliteConnection _conn;
+
+        public BusyTimeout(Microsoft.Data.Sqlite.SqliteConnection conn, long milliseconds)
+        {
+            _conn = conn;
+            Set(milliseconds);
+        }
+
+        public void Dispose()
+        {
+            try { Set(FileMoves.DefaultBusyTimeoutMs); }
+            catch (Microsoft.Data.Sqlite.SqliteException) { } // the connection is going back to the pool either way
+        }
+
+        private void Set(long milliseconds)
+        {
+            using var pragma = _conn.CreateCommand();
+            pragma.CommandText = $"PRAGMA busy_timeout={Math.Max(0, milliseconds)};";
+            pragma.ExecuteNonQuery();
+        }
     }
 
     /// <summary>Test seam: runs on the move's thread as it comes to each file, before it's moved.</summary>

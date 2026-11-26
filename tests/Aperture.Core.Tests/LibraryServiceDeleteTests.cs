@@ -136,6 +136,100 @@ public class LibraryServiceDeleteTests
         Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg"); // …which removes it
     }
 
+    // Another writer holds the library (an index run's write) until disposed.
+    private static IDisposable HoldTheLibrary(LibraryService library)
+    {
+        var held = library.Database.OpenMetadata();
+        using var begin = held.CreateCommand();
+        begin.CommandText = "BEGIN IMMEDIATE;";
+        begin.ExecuteNonQuery();
+        return new Release(held);
+    }
+
+    private sealed class Release(Microsoft.Data.Sqlite.SqliteConnection held) : IDisposable
+    {
+        public void Dispose()
+        {
+            using (var rollback = held.CreateCommand())
+            {
+                rollback.CommandText = "ROLLBACK;";
+                rollback.ExecuteNonQuery();
+            }
+            held.Dispose();
+        }
+    }
+
+    private static bool Eventually(Func<bool> done)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        while (!done() && DateTime.UtcNow < deadline)
+            Thread.Sleep(50);
+        return done();
+    }
+
+    [Fact]
+    public async Task ABusyLibrary_WaitsOnlyAsLongAsItsTold()
+    {
+        // Review round 1, R nit 1: the connection's own busy timeout (5 s) set the wait, not DeleteBusyTimeout.
+        using var f = new Fixture("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5); // no retry within the test
+        using var held = HoldTheLibrary(f.Library);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+
+        Assert.False(result.RowsRemoved);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"waited {clock.Elapsed}");
+    }
+
+    [Fact]
+    public async Task ABusyLibrary_RemovesTheRowOnceItsFree_WithoutARun()
+    {
+        // Review round 1, R-2: the row (and its thumbnail) goes once the library is free, not only at the folder's next run.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        DeleteResult result;
+        using (HoldTheLibrary(f.Library))
+        {
+            result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            Assert.False(result.RowsRemoved);
+        }
+
+        Assert.True(Eventually(() => f.Rows.All(r => r.Item.FileName != "a.jpg")), "the row stayed");
+        Assert.Contains(f.Rows, r => r.Item.FileName == "b.jpg");
+    }
+
+    [Fact]
+    public async Task AFileBackOnDisk_KeepsItsRow()
+    {
+        // Restored from the Recycle Bin before the library was free: its row is its own again, and stays.
+        using var f = new Fixture("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        using (HoldTheLibrary(f.Library))
+        {
+            await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            TestImages.Write(f.Photos.Combine("a.jpg"), 32, 24); // back
+        }
+
+        Thread.Sleep(1000); // retries come and go
+        Assert.Contains(f.Rows, r => r.Item.FileName == "a.jpg");
+    }
+
+    [Fact]
+    public async Task AShutdown_StopsTheRetries()
+    {
+        using var f = new Fixture("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        using var held = HoldTheLibrary(f.Library); // never free before the shutdown
+        await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+
+        await f.Library.ShutdownAsync().WaitAsync(TimeSpan.FromSeconds(10)); // waits for at most the attempt under way
+    }
+
     [Fact]
     public async Task ASwitchWaitsForTheDelete()
     {

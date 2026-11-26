@@ -41,6 +41,15 @@ public class FileNameStampTests
     [InlineData("0042.jpg")]                           // digits alone: a counter, a year, a number
     [InlineData("2019.jpg")]
     [InlineData("12345678.jpg")]
+    [InlineData("GOPR0042.MP4")]                       // GoPro (review round 1, R nit 5)
+    [InlineData("GH010042.MP4")]
+    [InlineData("GX010042.MP4")]
+    [InlineData("DJI_0042.JPG")]                       // DJI
+    [InlineData("_MG_0042.JPG")]                       // Canon
+    [InlineData("WhatsApp Image 2026-11-14 at 18.36.12.jpeg")]
+    [InlineData("WhatsApp Video 2026-11-14 at 18.36.12.mp4")]
+    [InlineData("photo_2026-11-14_18-36-12.jpg")]      // Telegram
+    [InlineData("A1.jpg")]                             // a letter beside digits: a counter
     [InlineData(".jpg")]
     [InlineData("")]
     public void JustAStamp(string name) => Assert.True(FileNameStamp.IsJustAStamp(name), name);
@@ -56,5 +65,10 @@ public class FileNameStampTests
     [InlineData("Écrit.png")]
     [InlineData("imgur-ab.jpg")]                            // a boilerplate word inside another isn't boilerplate
     [InlineData("Vacation 2019 (3).jpg")]
+    [InlineData("Portrait.jpg")]                            // a mode's word as a name: with no stamp, it's a name
+    [InlineData("Night.jpg")]
+    [InlineData("Cover.jpg")]
+    [InlineData("A.jpg")]                                   // a letter alone is a name (review round 1, D nit 5)
+    [InlineData("x.png")]
     public void MoreThanAStamp(string name) => Assert.False(FileNameStamp.IsJustAStamp(name), name);
 }

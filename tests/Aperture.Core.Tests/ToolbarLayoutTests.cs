@@ -186,6 +186,7 @@ public class ToolbarLayoutTests
 
     [Theory]
     [InlineData(Key.F, ModifierKeys.Control)]
+    [InlineData(Key.F, ModifierKeys.Control | ModifierKeys.Shift)] // as before 0.9.3: Ctrl with anything (round 1, R nit 3)
     [InlineData(Key.Oem2, ModifierKeys.None)] // "/"
     public void SlashAndCtrlF_ExpandBeforeFocusing(Key key, ModifierKeys modifiers)
     {
@@ -245,6 +246,95 @@ public class ToolbarLayoutTests
             AssertNothingCutOffOrCovered(v, 1000);
             v.Resize(v.Window.MinWidth);
             AssertNothingCutOffOrCovered(v, v.Window.MinWidth);
+        });
+    }
+
+    [Theory]
+    [InlineData(false, false, false, false, false)] // room for the box: never a pill
+    [InlineData(true, false, false, false, true)]   // tight, empty, not wanted, not focused: the pill
+    [InlineData(true, true, false, false, false)]   // text in it
+    [InlineData(true, false, true, false, false)]   // opened (the pill, Ctrl+F, /) and not left
+    [InlineData(true, false, false, true, false)]   // focused (a click in the box on a wide window, then it narrowed)
+    public void ThePillRule(bool tight, bool hasText, bool wanted, bool focused, bool pill) =>
+        Assert.Equal(pill, MainWindow.ShowsSearchPill(tight, hasText, wanted, focused)); // review round 1, D-2a
+
+    [Fact]
+    public void AFocusedEmptyBox_StaysABox_WhenTheBarTurnsTight()
+    {
+        WithWindow(1400, v =>
+        {
+            Assert.True(v.Search.IsVisible);
+            v.Window.SearchFocused = () => true; // the user clicked in the box (no Ctrl+F, no pill)
+
+            v.Resize(800);
+
+            Assert.True(v.Search.IsVisible, "the box went to a pill under the caret");
+            v.Window.SearchFocused = () => false;
+            v.Window.SearchBlurred();
+            Settle();
+            Assert.True(v.Pill.IsVisible);
+        });
+    }
+
+    [Fact]
+    public void TheDefaultWidth_KeepsABox_OnOneLine()
+    {
+        // Review round 1 (R, a note for Paul): at the window's default width the full box didn't fit beside the actions,
+        // so a new window showed the pill. A narrower box (down to 200) comes first.
+        WithWindow(1280, v =>
+        {
+            Assert.True(v.Search.IsVisible);
+            Assert.False(v.Pill.IsVisible);
+            Assert.InRange(v.Search.ActualWidth, 200, 320);
+            Assert.Equal(1, Lines(v));
+            AssertNothingCutOffOrCovered(v, 1280);
+        });
+    }
+
+    [Fact]
+    public void ALongSyncStatusOnAWideWindow_KeepsTheFullBox()
+    {
+        // Review round 1, D-2b: the status's cap keeps a long folder name from pushing a wide window's search into a pill.
+        WithWindow(1600, v =>
+        {
+            v.Vm.SyncStatus = "Indexing A Folder With A Very Long Name Indeed, Longer Than Any Sensible One: 12,345 of 67,890 files";
+            Settle();
+
+            Assert.True(v.Search.IsVisible);
+            Assert.Equal(320, v.Search.ActualWidth);
+        });
+    }
+
+    [Fact]
+    public void TheSyncStatusShrinking_BringsTheBoxBack()
+    {
+        // Review round 1, R-3: the bar was checked only when its own size or the actions' changed; a status shrinking back
+        // ("up to date" after "Indexing …") changes neither in pill mode, so the pill stayed.
+        WithWindow(1200, v =>
+        {
+            const string shortStatus = "1 items  ·  up to date";
+            var longStatus = "Indexing " + new string('x', 80) + "…";
+            var found = false;
+            for (var width = 1000; width <= 1700 && !found; width += 20)
+            {
+                v.Resize(width);
+                v.Vm.SyncStatus = shortStatus;
+                Settle();
+                if (v.Pill.IsVisible)
+                    continue;
+                v.Vm.SyncStatus = longStatus;
+                Settle();
+                if (!v.Pill.IsVisible)
+                    continue;
+                found = true;
+
+                v.Vm.SyncStatus = shortStatus; // indexing done
+                Settle();
+
+                Assert.False(v.Pill.IsVisible, $"at {width}: still a pill after the status shrank");
+                Assert.True(v.Search.IsVisible);
+            }
+            Assert.True(found, "no width where a long status makes the bar tight");
         });
     }
 
