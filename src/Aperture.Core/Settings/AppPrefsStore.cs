@@ -111,17 +111,23 @@ public sealed class AppPrefsStore
     // A name Windows doesn't take: a character it doesn't allow in a path (a NUL, a control character, |), or in a folder's
     // name after the path's root (<, >, ", *, ?, :), or in a share's server and share names (review round 15, D F3); or a
     // name longer than any volume takes (review round 16, R F-2); or, in a spelling Windows takes as written (\\?\, \??\),
-    // a . or .. name, or a / in a name, which it refuses there (review round 18, D F-2). A long path's \\?\ keeps its ?
-    // (review round 14, R-3: the path's list alone let <, *, ? by).
+    // a . or .. name, a / in a name, or an empty name (a doubled separator) but a trailing one, which it refuses there
+    // (review round 18, D F-2; round 19, R N-1 / D F-1). A long path's \\?\ keeps its ? (review round 14, R-3: the path's
+    // list alone let <, *, ? by).
     private static bool HasANameWindowsDoesntTake(string path)
     {
         if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             return true;
         var root = Path.GetPathRoot(path) ?? "";
         var literal = IsAsWritten(path);
+        var rest = path[root.Length..];
+        if (literal && rest.StartsWith(Path.DirectorySeparatorChar) && !root.EndsWith(Path.DirectorySeparatorChar))
+            rest = rest[1..]; // the separator after a share's root (\\?\UNC\server\share\…)
         var names = literal
-            ? path[root.Length..].Split(Path.DirectorySeparatorChar) // a / is a name's own there: refused (it's not a name's character)
-            : path[root.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            ? rest.Split(Path.DirectorySeparatorChar) // a / is a name's own there: refused (it's not a name's character)
+            : rest.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (literal && names.SkipLast(1).Any(name => name.Length == 0))
+            return true;
         return names.Concat(ShareNames(root))
             .Any(name => name.Length > LongestName || name.IndexOfAny(NotInAName) >= 0 || literal && name is "." or "..");
     }

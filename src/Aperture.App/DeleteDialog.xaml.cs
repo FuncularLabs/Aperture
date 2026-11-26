@@ -24,8 +24,9 @@ public sealed record DeleteQuestion(bool Permanent, int Count, string? OnlyName)
             var one = Count == 1;
             return Permanent
                 ? $"{(one ? "It" : "They")} won't go to the Recycle Bin. {(one ? "Its" : "Their")} tags and notes stay in Aperture."
-                : $"You can restore {(one ? "it" : "them")} from the Recycle Bin. {(one ? "Its" : "Their")} tags and notes " +
-                  $"stay in Aperture, and come back with {(one ? "it" : "them")}.";
+                : $"You can restore {(one ? "it" : "them")} from the Recycle Bin " +
+                  $"({(one ? "Windows asks first if it can't put it there" : "Windows asks first about any it can't put there")}). " +
+                  $"{(one ? "Its" : "Their")} tags and notes stay in Aperture, and come back with {(one ? "it" : "them")}.";
         }
     }
 }

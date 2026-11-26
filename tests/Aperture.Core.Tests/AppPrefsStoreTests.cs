@@ -119,7 +119,15 @@ public class AppPrefsStoreTests
               {"path": "\\\\?\\C:\\Photos\\.\\Trips", "uses": 2, "lastUsed": {{T}}},
               {"path": "\\\\?\\C:\\Photos/Trips", "uses": 2, "lastUsed": {{T}}},
               {"path": "\\??\\C:\\Photos\\..\\Trips", "uses": 2, "lastUsed": {{T}}},
-              {"path": "\\??\\C:\\Trips.", "uses": 1, "lastUsed": {{T - 10}}}
+              {"path": "\\??\\C:\\Trips.", "uses": 1, "lastUsed": {{T - 10}}},
+              {"path": "\\\\?\\C:\\Photos\\\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\??\\C:\\Photos\\\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\C:\\Trips\\", "uses": 1, "lastUsed": {{T - 11}}},
+              {"path": "\\\\?\\C:\\\\Photos", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\UNC\\server\\share\\\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\?\\UNC\\server\\\\share\\Trips", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\.\\C:\\Trips.", "uses": 2, "lastUsed": {{T}}},
+              {"path": "\\\\.\\C:\\Photos/Trips", "uses": 1, "lastUsed": {{T - 12}}}
             ]}
             """);
 
@@ -132,9 +140,12 @@ public class AppPrefsStoreTests
         // (review round 16, R F-2). So is a path Windows reads as another (a trailing dot or space, a . or .. in it), which
         // Move to would refuse at every use, with no way to drop it (review round 17, D F-1). In the spellings Windows takes
         // as written (\\?\, \??\), a . or .. name or a / in a name is refused, not read as another: dropped too; a trailing
-        // dot there is a name's own, kept (review round 18, D F-2).
+        // dot there is a name's own, kept (review round 18, D F-2); so is an empty name inside (a doubled separator), but
+        // for a trailing separator (review round 19, R N-1). A \\.\ path is read, not taken as written: its trailing dot is
+        // read as another (dropped), its / is a separator (kept).
         Assert.Equal([@"C:\Good", @"C:\Also good", @"C:\Sound", @"\\?\C:\Long", "C:/Photos/Trips", @"\\?\UNC\server\share\Kept", @"\\.\C:\Dot",
-                @"\\.\UNC\server\share\Kept", @"C:\" + new string('b', 255), @"\\?\C:\Trips.", @"\??\C:\Trips."],
+                @"\\.\UNC\server\share\Kept", @"C:\" + new string('b', 255), @"\\?\C:\Trips.", @"\??\C:\Trips.", @"\\?\C:\Trips",
+                @"\\.\C:\Photos/Trips"],
             read.MoveDestinations.Select(d => d.Path));
     }
 

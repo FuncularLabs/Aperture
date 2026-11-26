@@ -231,6 +231,32 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void TheLibraryClosingDuringARecentFoldersNameCheck_SaysNothing_AndDropsIt()
+    {
+        // Review round 19, R N-2 / D F-2: the name's read is off the UI thread too (round 18); a switch or exit begun during
+        // it says nothing after it and moves nothing; the folder, read as another, is dropped all the same (the history is
+        // the app's, as a gone one's is).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var odd = f.Outside.Combine("Trips.");
+            f.Remember(f.Trips, odd);
+            var ui = Dispatcher.CurrentDispatcher;
+            f.Vm.ReadAsAnother = path =>
+            {
+                ui.Invoke(f.Vm.PrepareForClose);
+                return FileMoves.NameReadAsAnother(path);
+            };
+
+            f.MoveToRecent(odd, "a.jpg");
+
+            Assert.Empty(f.Summaries);
+            Assert.Equal([f.Trips], f.History);
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
     public void ARecentFolderWindowsReadsAsAnother_IsSaidAndDropped()
     {
         // Review round 17, D F-1 (and round 18, R F-1): one the load's text rules let by (or written since) is found out at
