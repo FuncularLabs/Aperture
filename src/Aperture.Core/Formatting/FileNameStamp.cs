@@ -8,12 +8,13 @@ namespace Aperture.Core.Formatting;
 /// </summary>
 public static partial class FileNameStamp
 {
-    // Words cameras, phones and apps start a name with, or put in it: IMG_…, PXL_…, GOPR/GH/GX (GoPro), DJI_…, _MG_ (Canon),
-    // IMG-…-WA0001 and "WhatsApp Image …" (WhatsApp), WIN_… (the Windows Camera app), photo_… (Telegram), "Screenshot …".
+    // Words cameras, phones and apps start a name with, or put in it: IMG_…, PXL_…, GOPR/GH/GX (GoPro), DJI_…, _MG_ and MVI_
+    // (Canon), MAH… (Sony), FB_IMG_… (Facebook), IMG-…-WA0001 and "WhatsApp Image …" (WhatsApp), WIN_… (the Windows Camera
+    // app), photo_… (Telegram), "Screenshot …".
     private static readonly HashSet<string> Boilerplate = new(StringComparer.OrdinalIgnoreCase)
     {
-        "IMG", "VID", "PXL", "MVIMG", "DSC", "DSCN", "DSCF", "PANO", "GOPR", "GH", "GX", "DJI", "MG", "WA", "WhatsApp",
-        "WIN", "Screenshot", "Screen", "Shot", "Recording", "Image", "Video", "Photo",
+        "IMG", "VID", "PXL", "MVIMG", "DSC", "DSCN", "DSCF", "PANO", "GOPR", "GH", "GX", "DJI", "MG", "MVI", "MAH", "FB",
+        "WA", "WhatsApp", "WIN", "Screenshot", "Screen", "Shot", "Recording", "Image", "Video", "Photo",
     };
 
     // Words a camera puts after a stamp or a counter (PXL_….MP / .NIGHT / .PORTRAIT, …_BURST001_COVER, WIN_…_Pro, "… at
@@ -21,7 +22,7 @@ public static partial class FileNameStamp
     // a name.
     private static readonly HashSet<string> AfterAStamp = new(StringComparer.OrdinalIgnoreCase)
     {
-        "MP", "NIGHT", "PORTRAIT", "COVER", "BURST", "Pro", "at", "AM", "PM",
+        "MP", "NIGHT", "PORTRAIT", "COVER", "BURST", "HDR", "Pro", "at", "AM", "PM",
     };
 
     /// <summary>

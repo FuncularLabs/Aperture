@@ -314,10 +314,13 @@ public class LibraryServiceDeleteTests
         f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
         f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
         using var holdB = new ManualResetEventSlim();
+        var triesOfB = 0;
         f.Library.BeforeRemovingRows = files =>
         {
-            if (files.Any(x => x.Path.EndsWith("b.jpg", StringComparison.OrdinalIgnoreCase)))
-                holdB.Wait(TimeSpan.FromSeconds(30)); // b's tries wait
+            // b's first try (the delete's own) goes on to find the library busy; every retry of b's waits until released
+            // (counted, not timed: review round 4, D nit 2).
+            if (files.Any(x => x.Path.EndsWith("b.jpg", StringComparison.OrdinalIgnoreCase)) && Interlocked.Increment(ref triesOfB) > 1)
+                holdB.Wait(TimeSpan.FromSeconds(30));
         };
         var settled = 0;
         f.Library.DeletedRowsSettled += (_, _) => Interlocked.Increment(ref settled);
@@ -325,11 +328,7 @@ public class LibraryServiceDeleteTests
         using (HoldTheLibrary(f.Library))
         {
             await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
-            var b = f.Library.DeleteFilesAsync([requestB], permanent: true, new FakeShell(), IntPtr.Zero);
-            Thread.Sleep(300); // b's first try waits too
-            holdB.Set();       // …once: then b's tries wait again (below)
-            await b;
-            holdB.Reset();
+            await f.Library.DeleteFilesAsync([requestB], permanent: true, new FakeShell(), IntPtr.Zero);
         }
 
         Assert.True(Eventually(() => Volatile.Read(ref settled) >= 1 && !DbRows.Has(f.Library, "a.jpg")), "a didn't settle");
@@ -337,6 +336,69 @@ public class LibraryServiceDeleteTests
         Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "b.jpg"); // …and still kept out
         holdB.Set();
         Assert.True(Eventually(() => !DbRows.Has(f.Library, "b.jpg")));
+    }
+
+    [Fact]
+    public async Task AKeptOutRowTheFoldersRunRemoved_IsntTakenOffTheCountTwice()
+    {
+        // Review round 4, D nit 3a: the count leaves out the kept-out rows the table still holds, not every kept-out row.
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5); // no retry within the test
+        var before = f.Library.CountForRoot(f.Root.Id);
+        using (HoldTheLibrary(f.Library))
+            await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+        Assert.Equal(before - 1, f.Library.CountForRoot(f.Root.Id));
+
+        using (var conn = f.Library.Database.OpenMetadata())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "DELETE FROM items WHERE file_name = 'a.jpg';"; // the folder's run pruned it meanwhile
+            cmd.ExecuteNonQuery();
+        }
+
+        Assert.Equal(before - 1, f.Library.CountForRoot(f.Root.Id));
+    }
+
+    [Fact]
+    public async Task ABusyDeleteOfSeveral_SettlesEachOfThem()
+    {
+        // Review round 4, R F-4: a delete of several files while busy settles them all: one restored meanwhile shows and is
+        // counted again, the others' rows go.
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var before = f.Library.CountForRoot(f.Root.Id);
+        var settled = 0;
+        f.Library.DeletedRowsSettled += (_, _) => Interlocked.Increment(ref settled);
+        using (HoldTheLibrary(f.Library))
+        {
+            await f.Library.DeleteFilesAsync([f.Request("a.jpg"), f.Request("b.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            Assert.Equal(before - 2, f.Library.CountForRoot(f.Root.Id));
+            TestImages.Write(f.Photos.Combine("b.jpg"), 32, 24); // restored
+        }
+
+        Assert.True(Eventually(() => Volatile.Read(ref settled) > 0));
+        Assert.False(DbRows.Has(f.Library, "a.jpg"));
+        Assert.Contains(f.Rows, r => r.Item.FileName == "b.jpg");
+        Assert.Equal(before - 1, f.Library.CountForRoot(f.Root.Id));
+    }
+
+    [Fact]
+    public async Task AVeryLargeBusyDelete_StillCounts()
+    {
+        // Review round 4, R F-5: one SQL parameter per kept-out row ran past SQLite's limit (32,766) on a huge delete.
+        using var f = new Fixture("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5);
+        var many = Enumerable.Range(0, 40_000)
+            .Select(i => new DeleteRequest(f.Photos.Combine($"gone{i}.jpg"), [new ItemKey(f.Root.Id, $"gone{i}.jpg")]))
+            .Append(f.Request("a.jpg"))
+            .ToList(); // all but a.jpg already gone: counted deleted without Windows
+        using (HoldTheLibrary(f.Library))
+            await f.Library.DeleteFilesAsync(many, permanent: true, new FakeShell(), IntPtr.Zero);
+
+        Assert.Equal(0, f.Library.CountForRoot(f.Root.Id));
     }
 
     [Fact]

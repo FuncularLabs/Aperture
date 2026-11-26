@@ -42,7 +42,8 @@ All notable changes to Aperture Image Browser are documented here. The format fo
   minimum width.
 
 ### Fixed
-- **Newest first, really.** Photos and videos now sort by the date their captions show. Before,
+- **Newest first, really.** Photos and videos now sort by the date the captions show (as they
+  come): a photo's own date, or for anything else its file's time in local time. Before,
   anything without a photo's own date (videos, screenshots, downloaded pictures: much of what
   Dropbox's Camera Uploads brings in) sorted by its file's time in UTC instead of local time.
   So it landed hours away from where its date said, and near midnight in the wrong day's

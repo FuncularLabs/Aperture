@@ -50,6 +50,10 @@ public class FileNameStampTests
     [InlineData("WhatsApp Video 2026-11-14 at 18.36.12.mp4")]
     [InlineData("photo_2026-11-14_18-36-12.jpg")]      // Telegram
     [InlineData("A1.jpg")]                             // a letter beside digits: a counter
+    [InlineData("MVI_1234.MOV")]                       // Canon's video (review round 4, R F-6)
+    [InlineData("MAH00001.MP4")]                       // Sony's
+    [InlineData("FB_IMG_1542345678901.jpg")]           // saved from Facebook
+    [InlineData("IMG_20180101_120000_HDR.jpg")]        // Android's HDR
     [InlineData("IMG_0042a.jpg")]                      // …after them too (review round 2, D nit 2)
     [InlineData("WhatsApp Image 2026-11-14 at 6.36.12 PM.jpeg")] // a 12-hour time (review round 2, R nit 4)
     [InlineData("Screenshot 2026-11-14 at 6.36.12 AM.png")]
@@ -65,12 +69,14 @@ public class FileNameStampTests
     [InlineData("Lunch at Joe's.jpg")]
     [InlineData("東京.jpg")]                                // not Latin: still a name
     [InlineData("猫.jpg")]                                  // one letter, but not a stray Latin one
+    [InlineData("猫1.jpg")]                                 // …nor beside a digit (review round 4, D nit 3e)
     [InlineData("Écrit.png")]
     [InlineData("imgur-ab.jpg")]                            // a boilerplate word inside another isn't boilerplate
     [InlineData("Vacation 2019 (3).jpg")]
     [InlineData("Portrait.jpg")]                            // a mode's word as a name: with no stamp, it's a name
     [InlineData("Night.jpg")]
     [InlineData("PM.jpg")]
+    [InlineData("HDR.jpg")]
     [InlineData("Cover.jpg")]
     [InlineData("A.jpg")]                                   // a letter alone is a name (review round 1, D nit 5)
     [InlineData("x.png")]

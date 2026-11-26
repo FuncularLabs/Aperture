@@ -428,8 +428,9 @@ public class DeleteFilesTests
     [Fact]
     public void WhenTheLibrarySaysTheRowsHaveSettled_TheFoldersCountAndTreeAreReadAgain()
     {
-        // Review round 3, D nit 3: the fixture's folder is re-indexed after every delete (it isn't watched), which read the
-        // count and the tree anyway. A watched folder's only refresh is the library's word: pinned here on its own.
+        // Review round 3, D nit 3: the delete itself asks for the folders' rows, tree and count, and the fixture's folder is
+        // re-indexed after it (it isn't watched): those read them anyway. Once the rows settle later, the library's word is
+        // what reads them again: pinned here on its own (review round 4, R F-8).
         Sta.Run(() =>
         {
             using var f = new Fixture();
@@ -642,6 +643,33 @@ public class DeleteFilesTests
             Assert.True(Sta.PumpUntil(() => !f.Vm.IsDeleting, Wait));
             Assert.True(f.Vm.DeleteCommand.CanExecute(b));
             Assert.Equal("", f.Vm.MoveText);
+        });
+    }
+
+    [Fact]
+    public void WhileMoving_DeleteIsUnavailable()
+    {
+        // X8's other half (review round 4, D nit 3d): Delete during a move.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            using var hold = new ManualResetEventSlim();
+            f.Library.MovingFile = _ => hold.Wait(TimeSpan.FromSeconds(30));
+            f.Vm.PickMoveDestination = _ => f.Photos.Combine("Photos", "Trips");
+            f.Vm.ShowMoveSummary = _ => { };
+            var b = f.Tile("b.jpg");
+
+            f.Vm.MoveToCommand.Execute(f.Tile("a.jpg"));
+            Assert.True(Sta.PumpUntil(() => f.Vm.IsMoving, Wait));
+
+            Assert.False(f.Vm.DeleteCommand.CanExecute(b));
+            Assert.False(f.Vm.DeletePermanentlyCommand.CanExecute(b));
+            f.Vm.DeleteCommand.Execute(b); // as a key would, past the menu: nothing
+            Assert.Empty(f.Questions);
+            hold.Set();
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsMoving, Wait));
+            Assert.True(f.Vm.DeleteCommand.CanExecute(b));
+            Assert.Empty(f.Shell.Calls);
         });
     }
 

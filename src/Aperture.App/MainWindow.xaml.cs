@@ -66,6 +66,11 @@ public partial class MainWindow : Window
         }
         OnQuickLookImageChanged(null); // another library: quick view starts closed, with nothing zoomed
         Playback.Leave();              // and no video playing
+        // The tile menu's Move to item was made for a tile of the old library (PrepareTileMenu): let go of it, and through it
+        // of the old library's view (review round 4, R F-1). No click on it can be pending here.
+        MoveToItem.Items.Clear();
+        MoveToItem.ClearValue(System.Windows.Controls.MenuItem.CommandProperty);
+        MoveToItem.ClearValue(System.Windows.Controls.MenuItem.CommandParameterProperty);
         if (!IsLoaded || e.NewValue is not MainViewModel vm)
             return; // the first view model is wired up in OnLoaded
 

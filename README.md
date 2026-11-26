@@ -52,8 +52,9 @@ on your machine — it never uploads anything or phones home.
 - **One window.** Starting Aperture while it's already open brings the open window to the
   front (restored if it was minimized) instead of opening a second one.
 - **Instant, virtualized grid** with five zoom levels (`Ctrl`+wheel / `Ctrl`+`±`) and
-  square, center-cropped tiles, sorted by the date each caption shows. A file whose name says
-  more than its date shows the name on its tile too.
+  square, center-cropped tiles, sorted by each item's date (a photo's own, or its file's time in
+  local time: what the captions show as they come). A file whose name says more than its date
+  shows the name on its tile too.
 - **Collapsible date sections** that auto-collapse older buckets, so you land on ~2
   screenfuls instead of scrolling forever; grouped by day, week, month or year to suit both the
   photos and the window's width.

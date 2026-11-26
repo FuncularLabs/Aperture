@@ -99,6 +99,35 @@ public class MoveToMenuTests
     }
 
     [Fact]
+    public void ALibrarySwitch_LetsGoOfTheTileTheMenuWasMadeFor()
+    {
+        // Review round 4, R F-1: the menu's Move to item held the tile (and through it the old library's view) after a
+        // switch, until a tile menu was next opened in the new library.
+        WithMenu([@"C:\Old"], (window, vm, tile, menu) =>
+        {
+            window.PrepareTileMenu(tile, ModifierKeys.None, fromKeyboard: false);
+            var move = Item(menu, "MoveToItem");
+            Assert.NotEmpty(move.Items);
+            using var data = new TempDir();
+            using var other = new LibraryService(data.Path);
+            var next = new MainViewModel(other, new ThumbnailService(other));
+            try
+            {
+                window.DataContext = next; // the switch
+
+                Assert.Empty(move.Items);
+                Assert.Null(move.CommandParameter);
+                Assert.Null(move.Command);
+            }
+            finally
+            {
+                next.PrepareForClose();
+                other.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+
+    [Fact]
     public void AFolderOnAMissingShare_IsStillListed()
     {
         // Nothing is read from disk to list them (R6): a folder on a share that isn't there is listed all the same.

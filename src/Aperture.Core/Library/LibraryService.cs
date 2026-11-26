@@ -607,11 +607,10 @@ public sealed class LibraryService : IDisposable
             return 0;
         using var conn = _db.OpenMetadata();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM items WHERE root_id = @root AND rel_path IN ("
-            + string.Join(", ", rows.Select((_, i) => $"@rel{i}")) + ");";
+        // The paths as one JSON array: a parameter each ran past SQLite's limit on a huge delete (review round 4, R F-5).
+        cmd.CommandText = "SELECT COUNT(*) FROM items WHERE root_id = @root AND rel_path IN (SELECT value FROM json_each(@rels));";
         cmd.Parameters.AddWithValue("@root", rootId);
-        for (var i = 0; i < rows.Count; i++)
-            cmd.Parameters.AddWithValue($"@rel{i}", rows[i].RelPath);
+        cmd.Parameters.AddWithValue("@rels", System.Text.Json.JsonSerializer.Serialize(rows.Select(r => r.RelPath)));
         return Convert.ToInt32(cmd.ExecuteScalar());
     }
 

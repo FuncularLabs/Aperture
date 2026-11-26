@@ -16,7 +16,9 @@ namespace Aperture.Core.Tests;
 /// The toolbar (0.9.3 item 4; Paul: "the search box covers other top-bar controls. Let the top bar content wrap onto more
 /// lines when space is tight so no control is ever hidden. Alternative/complement: collapse the search box horizontally
 /// to a roughly 3:2 pill-shaped magnifying-glass button until it's clicked"). The real window, shown off screen at the
-/// widths given; focus is driven through the window's own entry points (an off-screen window isn't activated).
+/// widths given. Focus is driven through the window's own entry points and its focus seam: an off-screen window can be
+/// activated, and another window taking activation (a second test run, the user's own) blurs the box under a test
+/// (review round 4, D-1), so no test leans on the real focus staying where it was put.
 /// </summary>
 public class ToolbarLayoutTests
 {
@@ -168,14 +170,16 @@ public class ToolbarLayoutTests
     {
         WithWindow(800, v =>
         {
+            var focused = true;
+            v.Window.SearchFocused = () => focused; // the click's focus, held whatever else takes activation meanwhile
             v.Pill.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Settle();
             Assert.True(v.Search.IsVisible);
             Assert.False(v.Pill.IsVisible);
             AssertNothingCutOffOrCovered(v, 800); // the actions make room (they wrap)
 
-            // Focus leaves the box (where focus reached it: a window not activated may not have given it any), and the
-            // blur's own entry point runs either way.
+            // Focus leaves the box, and the blur's own entry point runs.
+            focused = false;
             ((UIElement)v.Window.FindName("ItemsList")).Focus();
             v.Window.SearchBlurred();
             Settle();
@@ -195,6 +199,7 @@ public class ToolbarLayoutTests
             Assert.False(v.Search.IsVisible);
 
             Assert.True(v.Window.SearchKey(key, modifiers));
+            v.Window.SearchFocused = () => true; // the key's focus, held (see the class's note)
             Settle();
 
             Assert.True(v.Search.IsVisible);
@@ -291,6 +296,25 @@ public class ToolbarLayoutTests
         });
     }
 
+    [Theory]
+    [InlineData(1600, 280, 280)] // room to spare: its most
+    [InlineData(1400, 161, 279)] // what's left beside the full box
+    [InlineData(1000, 160, 160)] // a tight bar: exactly its allowance
+    public void ALongStatus_TakesWhatsLeft_UpToItsMost(double width, double least, double most)
+    {
+        // T2 (review round 4, R F-2 / D nit 3c): the status takes what's left on the line beside the box, up to 280; on a
+        // tight bar, its allowance.
+        WithWindow(width, v =>
+        {
+            v.Vm.SyncStatus = "Indexing Camera Uploads: 1,234 of 12,345 files, and a good deal more besides";
+            Settle();
+
+            var status = (FrameworkElement)v.Window.FindName("SyncStatusPill");
+            Assert.InRange(status.ActualWidth, least, most);
+            AssertNothingCutOffOrCovered(v, width);
+        });
+    }
+
     [Fact]
     public void ALongSyncStatusOnAWideWindow_KeepsTheFullBox()
     {
@@ -302,6 +326,9 @@ public class ToolbarLayoutTests
 
             Assert.True(v.Search.IsVisible);
             Assert.Equal(320, v.Search.ActualWidth);
+            // It takes what's left beside the box, up to its most (review round 4, D nit 3c): more than its allowance here.
+            var status = (FrameworkElement)v.Window.FindName("SyncStatusPill");
+            Assert.InRange(status.ActualWidth, 161, 280);
         });
     }
 
@@ -349,12 +376,14 @@ public class ToolbarLayoutTests
         {
             var panel = (FrameworkElement)v.Window.FindName("QuickPickPanel");
             v.Window.SearchKey(Key.F, ModifierKeys.Control);
+            v.Window.SearchFocused = () => true; // the key's focus, held (review round 4, D-1: another window's activation)
             v.Vm.OpenQuickPicks();
             Settle();
 
-            Assert.True(v.Vm.QuickPicksOpen);
+            Assert.True(v.Search.IsVisible);
             Assert.Equal(Math.Max(200, v.Search.ActualWidth), panel.Width);
             v.Resize(width - 100);
+            Assert.True(v.Search.IsVisible);
             Assert.Equal(Math.Max(200, v.Search.ActualWidth), panel.Width);
         }, tags: ["beach"]);
     }
@@ -377,10 +406,11 @@ public class ToolbarLayoutTests
             };
 
             v.Window.SearchKey(Key.F, ModifierKeys.Control);
+            v.Window.SearchFocused = () => true; // held (see the class's note)
             v.Vm.OpenQuickPicks(); // what the box's focus does
             Settle();
 
-            Assert.True(v.Vm.QuickPicksOpen);
+            // Read as they opened (a blur from another window's activation may close them since: review round 4, D-1).
             Assert.True(widthWhenOpened >= 120, $"the picks opened against a box {widthWhenOpened} wide");
         }, tags: ["beach"]);
     }
