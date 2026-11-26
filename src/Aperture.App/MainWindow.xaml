@@ -388,7 +388,7 @@
                        IsOpen="{Binding QuickPicksOpen, Mode=OneWay}" StaysOpen="True" AllowsTransparency="True">
                     <Border x:Name="QuickPickPanel" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
                             BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,4,8,8" SnapsToDevicePixels="True"
-                            Width="{Binding ActualWidth, ElementName=SearchBorder}" MinWidth="200">
+                            Width="320">
                         <Border.Effect>
                             <DropShadowEffect Color="#22000000" BlurRadius="16" ShadowDepth="2" Direction="270" />
                         </Border.Effect>
@@ -581,7 +581,9 @@
                     <Button Content="{Binding PreviewLabel}" Style="{StaticResource ToolButton}" Margin="10,2,0,2"
                             Command="{Binding CyclePreviewCommand}"
                             ToolTip="Preview / inspector pane — click to cycle: right → bottom → off" />
-                    <!-- sync status pill: at most so wide, cut with an ellipsis (it names a folder: any length) -->
+                    <!-- sync status pill: at most so wide, cut with an ellipsis (it names a folder: any length); its width is
+                         MainWindow.LayOutToolbar's. Empty, it's hidden, not collapsed: its room stays, so the bar keeps its
+                         shape (0.9.3 review round 3). -->
                     <Border x:Name="SyncStatusPill" Background="#EEF1F6" CornerRadius="11" Padding="10,4" Margin="12,2,0,2"
                             MaxWidth="280" VerticalAlignment="Center">
                         <Border.Style>
@@ -589,7 +591,7 @@
                                 <Setter Property="Visibility" Value="Visible" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding SyncStatus}" Value="">
-                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Setter Property="Visibility" Value="Hidden" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>

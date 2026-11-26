@@ -341,7 +341,7 @@ public class DeleteFilesTests
             using (HoldTheLibrary(f.Library))
             {
                 f.Delete("a.jpg");
-                Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
+                Assert.True(Sta.PumpUntil(() => f.Tiles.All(t => t.FileName != "a.jpg"), Wait)); // the grid's rebuild lands
                 TestImages.Write(f.PathOf("a.jpg"), 32, 24); // restored from the Recycle Bin
             }
 
@@ -399,6 +399,92 @@ public class DeleteFilesTests
 
                 Assert.True(DbRows.Has(f.Library, "t.jpg"));
                 Assert.DoesNotContain(again.Children, c => c.Name == "Trips");
+            }
+        });
+    }
+
+    [Fact]
+    public void ABusyDelete_TheFoldersCount_LeavesTheFileOut()
+    {
+        // Review round 3, D nit 2: the library's reads left a busy delete's file out, but not its folder's count.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(300);
+            f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5);
+            var root = f.Vm.Roots.Single();
+            var before = root.Count;
+            using (HoldTheLibrary(f.Library))
+            {
+                f.Delete("a.jpg");
+
+                Assert.True(DbRows.Has(f.Library, "a.jpg"));
+                Assert.Equal(before - 1, f.Library.CountForRoot(root.Id));
+                Assert.True(Sta.PumpUntil(() => root.Count == before - 1, Wait), $"the folder counts {root.Count}");
+            }
+        });
+    }
+
+    [Fact]
+    public void WhenTheLibrarySaysTheRowsHaveSettled_TheFoldersCountAndTreeAreReadAgain()
+    {
+        // Review round 3, D nit 3: the fixture's folder is re-indexed after every delete (it isn't watched), which read the
+        // count and the tree anyway. A watched folder's only refresh is the library's word: pinned here on its own.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var root = f.Vm.Roots.Single();
+            var before = root.Count;
+            var top = f.Vm.FolderTree.Single();
+            top.IsExpanded = true;
+            Assert.Contains(top.Children, c => c.Name == "Trips");
+            using (var conn = f.Library.Database.OpenMetadata())
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM items WHERE file_name = 't.jpg';"; // as the retry does, unseen by the view
+                cmd.ExecuteNonQuery();
+            }
+
+            f.Vm.DeletedRowsSettledForTests([root.Id]);
+
+            Assert.True(Sta.PumpUntil(() => root.Count == before - 1, Wait), $"the folder counts {root.Count}");
+            Assert.True(Sta.PumpUntil(() =>
+            {
+                var again = f.Vm.FolderTree.Single();
+                again.IsExpanded = true;
+                return again.Children.All(c => c.Name != "Trips");
+            }, Wait), "the tree still has the folder");
+            Assert.True(Sta.PumpUntil(() => f.Tiles.All(t => t.FileName != "t.jpg"), Wait), "the grid still has the file");
+        });
+    }
+
+    [Fact]
+    public void TheDeleted_LeaveTheGrid_BeforeTheLibraryIsReadAgain()
+    {
+        // Review round 3, D nit 5: since every delete reads the library again, that read would drop the tiles too; but a slow
+        // read (or one that fails) mustn't leave them showing. The read after the delete is held: they're gone already.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            using var gate = new ManualResetEventSlim();
+            var holding = 0;
+            f.Library.ReadingContents = () =>
+            {
+                if (Volatile.Read(ref holding) == 1)
+                    gate.Wait(TimeSpan.FromSeconds(30));
+            };
+            try
+            {
+                Volatile.Write(ref holding, 1);
+                f.Vm.DeleteCommand.Execute(f.Tile("a.jpg"));
+                Assert.True(Sta.PumpUntil(() => !f.Vm.IsDeleting, Wait));
+                Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "a.jpg"), TimeSpan.FromSeconds(5)),
+                    "the deleted tile waits for the library's read");
+            }
+            finally
+            {
+                Volatile.Write(ref holding, 0);
+                gate.Set();
             }
         });
     }

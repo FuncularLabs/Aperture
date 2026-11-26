@@ -289,7 +289,7 @@ public sealed class LibraryService : IDisposable
 
     public int CountForRoot(long rootId)
     {
-        var count = _items.CountForRoot(rootId);
+        var count = _items.CountForRoot(rootId) - KeptOutCount(rootId); // a busy delete's files aren't counted
         ReadingCount?.Invoke(rootId);
         return count;
     }
@@ -582,18 +582,37 @@ public sealed class LibraryService : IDisposable
     /// </summary>
     public event EventHandler<IReadOnlyList<long>>? DeletedRowsSettled;
 
-    /// <summary>Test seam: runs before each try at the deleted files' rows, before the library is waited for.</summary>
-    internal Action? BeforeRemovingRows { get; set; }
+    /// <summary>Test seam: runs before each try at the deleted files' rows (given them), before the library is waited for.</summary>
+    internal Action<IReadOnlyList<DeleteRequest>>? BeforeRemovingRows { get; set; }
 
     // Deleted files whose rows the library couldn't drop yet (busy): left out of what GetContents reads (review round 2,
     // D-1 / R-1), until the retry settles them.
     private readonly object _keptOutLock = new();
-    private readonly HashSet<string> _keptOut = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DeleteRequest> _keptOut = new(StringComparer.OrdinalIgnoreCase);
 
     private List<LibraryRow> WithoutKeptOut(List<LibraryRow> rows)
     {
         lock (_keptOutLock)
-            return _keptOut.Count == 0 ? rows : [.. rows.Where(r => !_keptOut.Contains(r.FullPath))];
+            return _keptOut.Count == 0 ? rows : [.. rows.Where(r => !_keptOut.ContainsKey(r.FullPath))];
+    }
+
+    // How many of a folder's rows a busy delete keeps out (still in the table): its count leaves them out too (review round 3,
+    // D nit 2).
+    private int KeptOutCount(long rootId)
+    {
+        List<ItemKey> rows;
+        lock (_keptOutLock)
+            rows = [.. _keptOut.Values.SelectMany(f => f.Rows).Where(r => r.RootId == rootId)];
+        if (rows.Count == 0)
+            return 0;
+        using var conn = _db.OpenMetadata();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM items WHERE root_id = @root AND rel_path IN ("
+            + string.Join(", ", rows.Select((_, i) => $"@rel{i}")) + ");";
+        cmd.Parameters.AddWithValue("@root", rootId);
+        for (var i = 0; i < rows.Count; i++)
+            cmd.Parameters.AddWithValue($"@rel{i}", rows[i].RelPath);
+        return Convert.ToInt32(cmd.ExecuteScalar());
     }
 
     /// <summary>How long between tries at a busy library's rows for deleted files.</summary>
@@ -606,7 +625,8 @@ public sealed class LibraryService : IDisposable
     private void KeepRemoving(IReadOnlyList<DeleteRequest> deleted)
     {
         lock (_keptOutLock)
-            _keptOut.UnionWith(deleted.Select(f => f.Path));
+            foreach (var file in deleted)
+                _keptOut[file.Path] = file;
         lock (_indexLock)
         {
             if (_shuttingDown)
@@ -622,7 +642,8 @@ public sealed class LibraryService : IDisposable
                         if (!RemoveRows(deleted))
                             continue;
                         lock (_keptOutLock)
-                            _keptOut.ExceptWith(deleted.Select(f => f.Path));
+                            foreach (var file in deleted)
+                                _keptOut.Remove(file.Path);
                         DeletedRowsSettled?.Invoke(this, [.. deleted.SelectMany(f => f.Rows).Select(r => r.RootId).Distinct()]);
                         return;
                     }
@@ -646,7 +667,7 @@ public sealed class LibraryService : IDisposable
     // stayed busy (the caller tries again later, or the folder's next run removes them).
     private bool RemoveRows(IReadOnlyList<DeleteRequest> deleted)
     {
-        BeforeRemovingRows?.Invoke();
+        BeforeRemovingRows?.Invoke(deleted);
         var ids = new List<long>();
         try
         {

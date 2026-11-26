@@ -311,6 +311,9 @@ public class ToolbarLayoutTests
     [InlineData(1100, "")]
     [InlineData(1100, "beach")]
     [InlineData(1600, "")]
+    [InlineData(1000, "")]      // tight, where a short status and a long one left the last line different (review round 3, D-1)
+    [InlineData(1040, "")]
+    [InlineData(640, "beach")]
     public void TheBarsShape_DoesntFollowTheStatus(double width, string search)
     {
         // Review round 2, R-2: while a folder indexed, the status's text ("Indexing Camera Uploads: 1,234 of 12,345 files")
@@ -336,17 +339,24 @@ public class ToolbarLayoutTests
         });
     }
 
-    [Fact]
-    public void TheQuickPicks_AreAsWideAsTheBox()
+    [Theory]
+    [InlineData(1280)] // the box narrower than its full width
+    [InlineData(800)]  // a window that opens tight: the box a pill until Ctrl+F (review round 3, R F4)
+    public void TheQuickPicks_AreAsWideAsTheBox(double width)
     {
         // Review round 2, R-2 (related): a narrower box (200–319) had a 320-wide panel under it, past its edge.
-        WithWindow(1280, v =>
+        WithWindow(width, v =>
         {
             var panel = (FrameworkElement)v.Window.FindName("QuickPickPanel");
-            var binding = System.Windows.Data.BindingOperations.GetBinding(panel, FrameworkElement.WidthProperty);
-            Assert.Equal("ActualWidth", binding?.Path?.Path);
-            Assert.Equal("SearchBorder", binding?.ElementName);
-        });
+            v.Window.SearchKey(Key.F, ModifierKeys.Control);
+            v.Vm.OpenQuickPicks();
+            Settle();
+
+            Assert.True(v.Vm.QuickPicksOpen);
+            Assert.Equal(Math.Max(200, v.Search.ActualWidth), panel.Width);
+            v.Resize(width - 100);
+            Assert.Equal(Math.Max(200, v.Search.ActualWidth), panel.Width);
+        }, tags: ["beach"]);
     }
 
     [Fact]

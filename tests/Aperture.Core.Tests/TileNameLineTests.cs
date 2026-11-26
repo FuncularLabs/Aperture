@@ -22,8 +22,15 @@ public class TileNameLineTests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             using var data = new TempDir();
             using var photos = new TempDir();
+            // Newest first in the order given: a name that says more than a stamp, given last, is never the first tile, so
+            // a flag read from the first tile alone is caught (review round 3, D nit 4: the files' times had tied).
+            var when = new DateTime(2026, 11, 20, 12, 0, 0, DateTimeKind.Utc);
             foreach (var name in names)
+            {
                 TestImages.Write(photos.Combine(name), 16, 12);
+                File.SetLastWriteTimeUtc(photos.Combine(name), when);
+                when = when.AddHours(-1);
+            }
             var library = new LibraryService(data.Path);
             if (format is not null)
                 library.Settings.Update(s => s.CaptionFormat = format);

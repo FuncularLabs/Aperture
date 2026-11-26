@@ -257,21 +257,19 @@ public class LibraryServiceDeleteTests
         var held = HoldTheLibrary(f.Library);
         using var waiting = new ManualResetEventSlim();
         var attempts = 0;
-        f.Library.BeforeRemovingRows = () =>
+        f.Library.BeforeRemovingRows = _ =>
         {
             if (Interlocked.Increment(ref attempts) == 2) // the first retry, about to wait for the library
-            {
-                TestImages.Write(f.Photos.Combine("a.jpg"), 32, 24); // restored as it waits
                 waiting.Set();
-            }
         };
         f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
         var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
         Assert.False(result.RowsRemoved);
-        f.Library.DeleteBusyTimeout = TimeSpan.FromSeconds(5); // the retry waits long enough for the release below
+        f.Library.DeleteBusyTimeout = TimeSpan.FromSeconds(5); // the retry waits long enough for the restore and release
 
         Assert.True(waiting.Wait(TimeSpan.FromSeconds(20)));
-        Thread.Sleep(200);
+        Thread.Sleep(300);                                   // the retry is waiting for the library now…
+        TestImages.Write(f.Photos.Combine("a.jpg"), 32, 24); // …as the file is restored (review round 3, R F5: not before)
         held.Dispose(); // the library free: the retry has it now, with the file back
 
         Assert.True(Eventually(() => f.Rows.Any(r => r.Item.FileName == "a.jpg")), "the restored file's row was lost");
@@ -288,7 +286,7 @@ public class LibraryServiceDeleteTests
         using var trying = new ManualResetEventSlim();
         using var hold = new ManualResetEventSlim();
         var attempts = 0;
-        f.Library.BeforeRemovingRows = () =>
+        f.Library.BeforeRemovingRows = _ =>
         {
             if (Interlocked.Increment(ref attempts) == 2) // the first retry
             {
@@ -306,6 +304,39 @@ public class LibraryServiceDeleteTests
         Assert.False(shutdown.IsCompleted); // waiting for the try under way
         hold.Set();
         await shutdown.WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
+    [Fact]
+    public async Task TwoBusyDeletes_OneSettling_KeepsTheOtherOut()
+    {
+        // Review round 3, R F6: the first delete's settling mustn't let the second's rows show while they're still there.
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        using var holdB = new ManualResetEventSlim();
+        f.Library.BeforeRemovingRows = files =>
+        {
+            if (files.Any(x => x.Path.EndsWith("b.jpg", StringComparison.OrdinalIgnoreCase)))
+                holdB.Wait(TimeSpan.FromSeconds(30)); // b's tries wait
+        };
+        var settled = 0;
+        f.Library.DeletedRowsSettled += (_, _) => Interlocked.Increment(ref settled);
+        var requestB = f.Request("b.jpg");
+        using (HoldTheLibrary(f.Library))
+        {
+            await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            var b = f.Library.DeleteFilesAsync([requestB], permanent: true, new FakeShell(), IntPtr.Zero);
+            Thread.Sleep(300); // b's first try waits too
+            holdB.Set();       // …once: then b's tries wait again (below)
+            await b;
+            holdB.Reset();
+        }
+
+        Assert.True(Eventually(() => Volatile.Read(ref settled) >= 1 && !DbRows.Has(f.Library, "a.jpg")), "a didn't settle");
+        Assert.True(DbRows.Has(f.Library, "b.jpg"));                    // b's row is still there…
+        Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "b.jpg"); // …and still kept out
+        holdB.Set();
+        Assert.True(Eventually(() => !DbRows.Has(f.Library, "b.jpg")));
     }
 
     [Fact]

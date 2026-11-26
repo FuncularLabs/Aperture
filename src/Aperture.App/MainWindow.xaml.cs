@@ -532,6 +532,10 @@ public partial class MainWindow : Window
     // counted as, whatever it says, and the most it takes.
     private const double FullSearchWidth = 320, OneLineSearch = 200, NarrowestSearch = 120, StatusAllowance = 160, StatusMost = 280;
 
+    // A little room left over on a line, so display scaling's rounding (6 at 96 dpi is 6.4 at 125 %) never wraps its last
+    // group (review round 3, R: unverified, by arithmetic).
+    private const double Slack = 2;
+
     /// <summary>The pill exactly when the bar is tight and the search is empty, not wanted (opened and not left) and not focused.</summary>
     internal static bool ShowsSearchPill(bool tight, bool hasText, bool wanted, bool focused) =>
         tight && !hasText && !wanted && !focused;
@@ -599,7 +603,8 @@ public partial class MainWindow : Window
             widest = Math.Max(widest, width);
         }
         var oneLine = others + StatusAllowance + statusMargin;
-        var menu = SettingsToggle.DesiredSize.Width + ToolbarRight.Margin.Left + ToolbarRight.Margin.Right + SearchBorder.Margin.Right;
+        var menu = SettingsToggle.DesiredSize.Width + ToolbarRight.Margin.Left + ToolbarRight.Margin.Right
+                   + SearchBorder.Margin.Right + Slack;
         var beside = available - oneLine - menu; // the room for the box beside the actions on one line
         var tight = beside < OneLineSearch;
         var pill = ShowsSearchPill(tight, !string.IsNullOrEmpty(SearchBox.Text), _searchWanted, SearchFocused());
@@ -611,10 +616,15 @@ public partial class MainWindow : Window
             ? Math.Clamp(available - widest - menu, NarrowestSearch, FullSearchWidth)
             : Math.Min(beside, FullSearchWidth);
         // The status takes what's left of the line beside the box (never pushing it), up to its most; on a tight bar, its
-        // allowance (so its text never wraps the bar onto another line, nor off one).
+        // allowance exactly, whatever it says (review round 3, D-1: a short one there left room a long one didn't, and the
+        // bar's lines followed it).
         SyncStatusPill.MaxWidth = tight
             ? StatusAllowance
             : Math.Clamp(available - others - statusMargin - menu - SearchBorder.Width, StatusAllowance, StatusMost);
+        SyncStatusPill.Width = tight ? StatusAllowance : double.NaN;
+        // The tag quick-picks as wide as the box (at least 200): set here, as the box's width is (a binding to its width
+        // missed the first one in a window that opened with the pill: review round 3, R F4).
+        QuickPickPanel.Width = Math.Max(OneLineSearch, SearchBorder.Width);
         if (ViewModel?.QuickPicksOpen == true)
         {
             // The picks follow the box when it moves or changes width (a popup doesn't by itself).

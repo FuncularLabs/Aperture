@@ -3746,6 +3746,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         UpdateSyncStatus();
     }
 
+    /// <summary>What the library's <see cref="LibraryService.DeletedRowsSettled"/> does here, called as it calls it (tests).</summary>
+    internal void DeletedRowsSettledForTests(IReadOnlyList<long> rootIds) => OnDeletedRowsSettled(null, rootIds);
+
     // A busy delete's rows have gone, or their files are back (on a pool thread): the folders' rows and counts read again.
     private void OnDeletedRowsSettled(object? sender, IReadOnlyList<long> rootIds)
     {
