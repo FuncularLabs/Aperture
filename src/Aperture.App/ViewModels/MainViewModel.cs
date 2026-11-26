@@ -1987,10 +1987,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    // Move to's history after a move (0.9.3 item 2): a folder that took a file is remembered; one every file found gone is
-    // forgotten, if it's gone and not just out of reach (looked at off the UI thread: review round 5, R nit 2); a move that
-    // moved nothing for any other reason changes nothing.
-    // The folder as the move found it: a folder that took a file is remembered (at once: R2). Any file that found it gone
+    // Move to's history after a move (0.9.3 item 2), and the folder as the move found it: a folder that took a file is remembered (at once: R2). Any file that found it gone
     // has it looked at (off the UI thread): gone, it's dropped, even if it took a file before it went (as the summary says
     // it isn't there any more); only out of reach, it's said so, not "isn't there any more" (review round 5, R nit 2; round
     // 6, R N-2). There when no file found it gone.

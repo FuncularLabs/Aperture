@@ -453,6 +453,19 @@ public sealed class Indexer(ApertureDatabase database, ThumbnailGenerator thumbn
         internal Func<string, bool, string?> ResolveLink { get; init; } =
             (link, final) => Directory.ResolveLinkTarget(link, returnFinalTarget: final)?.FullName;
 
+        /// <summary>
+        /// A folder as this look finds it (0.9.3 review round 7, D-1: Move to's recent folders are told as the indexer tells
+        /// them): there, listed or not (this user may not list it); gone where that can be told (a file in its place, a link
+        /// to a folder deleted, below a folder that lists); otherwise out of reach (a look that failed or was refused, a
+        /// drive or share away, a link to one, below a folder that won't list).
+        /// </summary>
+        public Look FolderAt(string folder) => Folder(folder) switch
+        {
+            (Reach.Listed or Reach.NotListed, _) => Look.There,
+            (Reach.Missing, true) => Look.Gone,
+            _ => Look.OutOfReach,
+        };
+
         public Look At(string path)
         {
             var (reach, canTell) = Folder(Path.GetDirectoryName(path));

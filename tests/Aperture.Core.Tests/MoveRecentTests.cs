@@ -250,6 +250,29 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void ARecentFolderThatsALinkToAFolderDeleted_IsSaidAndDropped_BeforeAnyQuestion()
+    {
+        // Review round 7, D-1: a junction whose folder was deleted is gone, as a folder deleted is: no question, said, dropped.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var target = f.Outside.Combine("elsewhere", "Trips");
+            Directory.CreateDirectory(target);
+            var link = f.Outside.Combine("Trips");
+            Junction.Create(link, target);
+            f.Remember(link);
+            Directory.Delete(target);
+
+            f.MoveToRecent(link, "a.jpg");
+
+            Assert.Empty(f.Questions);
+            Assert.Empty(f.History);
+            Assert.Equal("Nothing was moved: the folder “Trips” isn't there any more.", Assert.Single(f.Summaries));
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
     public void AFolderWhoseFolderAboveGoesDuringTheMove_IsDropped()
     {
         // Review round 6, R F-1: the move's own "the folder's gone" is told the same way.

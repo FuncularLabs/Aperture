@@ -19,10 +19,84 @@ public class FolderLookTests
     }
 
     [Fact]
+    public void AFolderThatsThere_ButCantBeListed_IsThere()
+    {
+        // This user may not list it, but it's there: a move into it finds out (as before revision 8).
+        using var d = new TempDir();
+        var locked = d.Combine("Locked");
+        Directory.CreateDirectory(locked);
+        Acl.DenyListing(locked);
+        try
+        {
+            Assert.Equal(FolderPresence.There, FolderLook.Of(locked));
+        }
+        finally
+        {
+            Acl.RestoreListing(locked);
+        }
+    }
+
+    [Fact]
+    public void ALinkThatsThere_IsThere()
+    {
+        using var d = new TempDir();
+        var target = d.Combine("elsewhere", "Trips");
+        Directory.CreateDirectory(target);
+        var link = d.Combine("Trips");
+        Junction.Create(link, target);
+        Assert.Equal(FolderPresence.There, FolderLook.Of(link));
+        Assert.Equal(FolderPresence.There, FolderLook.Of(link + Path.DirectorySeparatorChar));
+    }
+
+    [Fact]
+    public void ALinkWhoseTargetWasDeleted_IsGone_AndSoIsAFolderBelowIt()
+    {
+        // Review round 7, D-1: a junction whose folder was deleted, on a drive that's there, is gone, as the indexer tells
+        // it (its attributes say "a folder", but it won't list); so is a folder below it.
+        using var d = new TempDir();
+        var target = d.Combine("elsewhere", "Trips");
+        Directory.CreateDirectory(target);
+        var link = d.Combine("Trips");
+        Junction.Create(link, target);
+        Directory.Delete(target);
+
+        Assert.Equal(FolderPresence.Gone, FolderLook.Of(link));
+        Assert.Equal(FolderPresence.Gone, FolderLook.Of(link + Path.DirectorySeparatorChar)); // Windows follows the link then
+        Assert.Equal(FolderPresence.Gone, FolderLook.Of(Path.Combine(link, "Paris")));
+    }
+
+    [Fact]
+    public void ALinkToADriveThatsAway_IsOutOfReach_AndSoIsAFolderBelowIt()
+    {
+        // Review round 7, D-1: a junction to a drive that's unplugged is out of reach, not there.
+        using var d = new TempDir();
+        var card = d.Combine("card");
+        Directory.CreateDirectory(Path.Combine(card, "Photos"));
+        var link = d.Combine("Photos");
+        var letter = Subst.CreateOnAFreeLetter(card);
+        try
+        {
+            Junction.Create(link, letter + @"\Photos");
+        }
+        finally
+        {
+            Subst.Remove(letter); // the card goes
+        }
+
+        Assert.Equal(FolderPresence.OutOfReach, FolderLook.Of(link));
+        Assert.Equal(FolderPresence.OutOfReach, FolderLook.Of(link + Path.DirectorySeparatorChar));
+        Assert.Equal(FolderPresence.OutOfReach, FolderLook.Of(Path.Combine(link, "Trips")));
+    }
+
+    [Fact]
+    public void AnEmptyPath_IsOutOfReach() => Assert.Equal(FolderPresence.OutOfReach, FolderLook.Of(""));
+
+    [Fact]
     public void AFolderGone_WhoseFolderAboveIsThere_IsGone()
     {
         using var d = new TempDir();
         Assert.Equal(FolderPresence.Gone, FolderLook.Of(d.Combine("Trips")));
+        Assert.Equal(FolderPresence.Gone, FolderLook.Of(d.Combine("Trips") + Path.DirectorySeparatorChar));
     }
 
     [Fact]
@@ -70,6 +144,30 @@ public class FolderLookTests
             Acl.RestoreListing(locked);
         }
     }
+
+    [Fact]
+    public void AFailedLook_WhoseFolderAboveLists_IsOutOfReach()
+    {
+        // Review round 7, R N-1: a share's folder whose look fails for a moment ("the specified network name is no longer
+        // available") while the share itself still lists: no verdict, not "gone", and not climbed past. Windows reads a
+        // path's attributes past a folder's deny, so a failed or refused look is made through the reader.
+        using var d = new TempDir();
+        var trips = d.Combine("Trips");
+        Assert.Equal(FolderPresence.OutOfReach,
+            FolderLook.Of(trips, Failing(trips, new IOException("The specified network name is no longer available."))));
+    }
+
+    [Fact]
+    public void ARefusedLook_WhoseFolderAboveLists_IsOutOfReach()
+    {
+        using var d = new TempDir();
+        var trips = d.Combine("Trips");
+        Assert.Equal(FolderPresence.OutOfReach, FolderLook.Of(trips, Failing(trips, new UnauthorizedAccessException())));
+    }
+
+    // The real reader, except for one path, whose look fails as given.
+    private static Func<string, FileAttributes> Failing(string path, Exception failure) => at =>
+        string.Equals(at, path, StringComparison.OrdinalIgnoreCase) ? throw failure : File.GetAttributes(at);
 
     [Fact]
     public void AFolderOnADriveThatsAway_IsOutOfReach()
