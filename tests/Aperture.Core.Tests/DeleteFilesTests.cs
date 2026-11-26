@@ -2,6 +2,7 @@ using System.Windows.Threading;
 using Aperture.App;
 using Aperture.App.Services;
 using Aperture.App.ViewModels;
+using Aperture.Core.Indexing;
 using Aperture.Core.Library;
 using Aperture.Core.Settings;
 using Aperture.Core.Tests.Support;
@@ -55,7 +56,7 @@ public class DeleteFilesTests
         public List<string> Summaries { get; } = [];
         public List<long> Indexed { get; } = [];
 
-        public Fixture(bool nested = false)
+        public Fixture(bool nested = false, bool nestedSpelledOtherwise = false)
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             foreach (var name in new[] { "a.jpg", "b.jpg", "c.jpg" })
@@ -64,7 +65,10 @@ public class DeleteFilesTests
             Library = new LibraryService(Data.Path);
             Library.IndexRoot(Library.AddRoot(Photos.Combine("Photos"), "Photos"));
             if (nested)
-                Library.IndexRoot(Library.AddRoot(Photos.Combine("Photos", "Trips"), "Trips"));
+            {
+                var trips = Photos.Combine("Photos", "Trips");
+                Library.IndexRoot(Library.AddRoot(nestedSpelledOtherwise ? trips.ToUpperInvariant() : trips, "Trips"));
+            }
             Library.IndexStarting = root => Indexed.Add(root.Id);
             Vm = new MainViewModel(Library, new ThumbnailService(Library))
             {
@@ -603,6 +607,58 @@ public class DeleteFilesTests
             Assert.Equal([f.PathOf("t.jpg")], Assert.Single(f.Shell.Calls).Paths);
             Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "t.jpg"), Wait));
             Assert.False(DbRows.Has(f.Library, "t.jpg"));
+        });
+    }
+
+    [Fact]
+    public void AFileShownUnderTwoSpellingsOfItsPath_IsDeletedOnce_AndBothRowsGo()
+    {
+        // Review round 10, D N-2 (X5: "two spellings of its path"): the inner folder added under another spelling (a
+        // case-only rename on disk since, say); the file is asked about and deleted once, and both its rows go.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture(nested: true, nestedSpelledOtherwise: true);
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Count(t => t.FileName == "t.jpg") == 2, Wait));
+            var both = f.Tiles.Where(t => t.FileName == "t.jpg").ToList();
+            Assert.NotEqual(both[0].FullPath, both[1].FullPath); // two spellings of one file
+            f.Vm.SetSelectedItems(both);
+
+            f.Delete("t.jpg");
+
+            Assert.Single(f.Questions);
+            Assert.Single(Assert.Single(f.Shell.Calls).Paths);
+            Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "t.jpg"), Wait));
+            Assert.False(DbRows.Has(f.Library, "t.jpg"));
+        });
+    }
+
+    [Fact]
+    public void ADeletedFilesFolderPaused_IsLeftPaused()
+    {
+        // Review round 10, D N-1 (X5: "neither watched nor paused"): a folder paused at its online-only question stays
+        // paused after a delete in it, no run started (Move's sibling: MoveFilesTests.AMovedFolderPaused_IsLeftPaused).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var offline = f.Photos.Combine("Photos", "c1.jpg");
+            TestImages.Write(offline, 32, 24);
+            File.SetAttributes(offline, FileAttributes.Offline);
+            var root = f.Vm.Roots.Single();
+            f.Vm.ShowOnlineOnlyDialog = _ =>
+            {
+                f.Vm.PauseRootIndexCommand.Execute(root); // paused at its question
+                return new OnlineOnlyAnswer(OnlineOnlyChoice.Skip, Remember: false);
+            };
+            f.Vm.ResumeRootIndexCommand.Execute(root); // a run, which asks about c1.jpg and is paused there
+            Assert.True(Sta.PumpUntil(() => root.IsPaused && !f.Vm.IsIndexing, Wait), "not paused");
+            f.Indexed.Clear();
+
+            f.Delete("a.jpg");
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500)); // time for a run to start, were one asked for
+
+            Assert.False(File.Exists(f.PathOf("a.jpg")));
+            Assert.DoesNotContain(root.Id, f.Indexed);
+            Assert.True(root.IsPaused);
         });
     }
 
