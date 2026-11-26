@@ -118,6 +118,23 @@ public class FolderNavTests
     }
 
     [Fact]
+    public void OpenContainingFolder_AsTheLibraryCloses_OpensNothing()
+    {
+        // The author's sweep 13 (review round 11): the look is off the UI thread; a switch or exit begun since opens nothing.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            f.Vm.PrepareForClose();
+
+            f.Vm.OpenFolderLocationCommand.Execute(top);
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+
+            Assert.Empty(f.Shown);
+        });
+    }
+
+    [Fact]
     public void OpenContainingFolder_ShowsTheFolderInItsParent_TopLevelOrNot()
     {
         Sta.Run(() =>

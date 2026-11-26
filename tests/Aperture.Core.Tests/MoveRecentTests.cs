@@ -160,6 +160,33 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void AMoveThatMovedSomeOfItsFiles_IsRemembered()
+    {
+        // Review round 11, D N-1 (R2: "a move that moves at least one file"): b's name is taken there, a moves.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            TestImages.Write(Path.Combine(f.Trips, "b.jpg"), 32, 24);
+            f.Select("a.jpg", "b.jpg");
+
+            f.PickAndMove(f.Trips, "a.jpg");
+
+            Assert.StartsWith("Moved 1 of 2 files", Assert.Single(f.Summaries));
+            Assert.Equal([f.Trips], f.History);
+        });
+    }
+
+    [Theory]
+    [InlineData(new[] { MoveOutcome.Moved }, true)]
+    [InlineData(new[] { MoveOutcome.MovedTagsBehind }, true)] // moved, its tags left under the old path: it took a file
+    [InlineData(new[] { MoveOutcome.NameTaken, MoveOutcome.Moved }, true)]
+    [InlineData(new[] { MoveOutcome.NameTaken, MoveOutcome.InUse }, false)]
+    [InlineData(new[] { MoveOutcome.DestinationGone }, false)]
+    [InlineData(new MoveOutcome[0], false)]
+    public void AMoveTookAFile_WhenAnyFileWentThere(MoveOutcome[] outcomes, bool took) =>
+        Assert.Equal(took, MainViewModel.TookAFile([.. outcomes.Select((o, i) => new FileMove($@"C:\a\{i}.jpg", $@"C:\b\{i}.jpg", o))]));
+
+    [Fact]
     public void ARecentFolder_MovesThere_AskingAsAPickedOneWould()
     {
         Sta.Run(() =>
@@ -360,6 +387,57 @@ public class MoveRecentTests
 
             Assert.Empty(f.History);
             Assert.Contains("isn't there any more", Assert.Single(f.Summaries));
+        });
+    }
+
+    [Theory]
+    [InlineData(FolderPresence.Gone)]
+    [InlineData(FolderPresence.OutOfReach)]
+    [InlineData(FolderPresence.There)]
+    public void TheLibraryClosingDuringARecentFoldersLook_MovesNothing_AndSaysNothing(FolderPresence found)
+    {
+        // The author's sweep 13 (review round 11): a switch or exit begun while a recent folder is looked at: nothing said
+        // after it, nothing moved.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Remember(f.Trips); // a folder of the library: no question would be asked
+            var ui = Dispatcher.CurrentDispatcher;
+            f.Vm.LookAtFolder = _ =>
+            {
+                ui.Invoke(f.Vm.PrepareForClose);
+                return found;
+            };
+
+            f.MoveToRecent(f.Trips, "a.jpg");
+
+            Assert.Empty(f.Summaries);
+            Assert.Empty(f.Questions);
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void AMoveFinishingDuringASwitch_IsRemembered_ButSaysNothingAfter()
+    {
+        // The author's sweep 13 (review round 11): remembered (R2), but nothing said or read after it: the window is going.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            TestImages.Write(Path.Combine(f.Trips, "b.jpg"), 32, 24); // b's name taken there: a summary would be said
+            var ui = Dispatcher.CurrentDispatcher;
+            var n = 0;
+            f.Library.MovingFile = _ =>
+            {
+                if (Interlocked.Increment(ref n) == 1)
+                    ui.Invoke(f.Vm.PrepareForClose); // the switch begins as the first file moves
+            };
+            f.Select("a.jpg", "b.jpg");
+
+            f.PickAndMove(f.Trips, "a.jpg");
+
+            Assert.Equal([f.Trips], f.History);
+            Assert.Empty(f.Summaries);
         });
     }
 

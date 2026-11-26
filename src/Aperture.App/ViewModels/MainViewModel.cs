@@ -1644,6 +1644,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Asks where to move to, starting in the folder given (null: none); null when cancelled. Settable for tests.</summary>
     internal Func<string?, string?> PickMoveDestination { get; set; } = PickFolderWithDialog;
 
+    /// <summary>How Move to looks at its folder (off the UI thread): the indexer's look; a seam (a switch during it: tests).</summary>
+    internal Func<string, FolderPresence> LookAtFolder { get; set; } = FolderLook.Of;
+
     /// <summary>Asks whether to go on with a move out of what this library indexes. Settable for tests.</summary>
     internal Func<string, bool> ConfirmMove { get; set; } = ConfirmWithDialog;
 
@@ -1776,7 +1779,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsMoving = true;
         try
         {
-            if (recent is not null && await Task.Run(() => FolderLook.Of(recent)) is var presence && presence != FolderPresence.There)
+            if (recent is not null && await Task.Run(() => LookAtFolder(recent)) is var presence && presence != FolderPresence.There)
             {
                 // Gone since it was used (R4): said before any question, read off the UI thread; it leaves the history. Out of
                 // reach (a share asleep, a drive unplugged: review round 5, R nit 2) is said too, and kept.
@@ -1987,21 +1990,28 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    // Move to's history after a move (0.9.3 item 2), and the folder as the move found it: a folder that took a file is remembered (at once: R2). Any file that found it gone
-    // has it looked at (off the UI thread): gone, it's dropped, even if it took a file before it went (as the summary says
-    // it isn't there any more); only out of reach, it's said so, not "isn't there any more" (review round 5, R nit 2; round
-    // 6, R N-2). There when no file found it gone.
+    // Move to's history after a move (0.9.3 item 2), and the folder as the move found it: a folder that took a file is
+    // remembered (at once: R2). Any file that found it gone has it looked at (off the UI thread): gone, it's dropped, even if
+    // it took a file before it went (as the summary says it isn't there any more); only out of reach, it's said so, not
+    // "isn't there any more" (review round 5, R nit 2; round 6, R N-2). There when no file found it gone.
     private async Task<FolderPresence> RememberDestinationAsync(string folder, IReadOnlyList<FileMove> moves)
     {
-        if (moves.Any(m => m.Outcome is MoveOutcome.Moved or MoveOutcome.MovedTagsBehind))
+        if (TookAFile(moves))
             Prefs.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, folder, DateTime.UtcNow.Ticks) });
         if (!moves.Any(m => m.Outcome == MoveOutcome.DestinationGone))
             return FolderPresence.There;
-        var presence = await Task.Run(() => FolderLook.Of(folder));
+        var presence = await Task.Run(() => LookAtFolder(folder));
         if (presence == FolderPresence.Gone)
             ForgetDestination(folder);
         return presence;
     }
+
+    /// <summary>
+    /// Whether a move took any file into its folder, with its tags or without them (R2: "a move that moves at least one
+    /// file"; review round 11, D N-1).
+    /// </summary>
+    internal static bool TookAFile(IReadOnlyList<FileMove> moves) =>
+        moves.Any(m => m.Outcome is MoveOutcome.Moved or MoveOutcome.MovedTagsBehind);
 
     private void ForgetDestination(string folder) =>
         Prefs.Update(p => p with { MoveDestinations = MoveHistory.Drop(p.MoveDestinations, folder) });

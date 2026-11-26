@@ -663,6 +663,66 @@ public class DeleteFilesTests
     }
 
     [Fact]
+    public void AfterADelete_AWatchedFolder_FollowsByItsWatcher()
+    {
+        // Review round 11, R N-1 (X5: "neither watched nor paused"; Move's sibling:
+        // MoveFilesTests.AfterAMove_AWatchedFolder_FollowsByItsWatcher): no run is started by the delete itself.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var root = f.Vm.Roots.Single();
+            f.Library.Watch(root.Model);
+            f.Indexed.Clear();
+
+            f.Delete("a.jpg");
+
+            Assert.False(File.Exists(f.PathOf("a.jpg")));
+            Assert.DoesNotContain(root.Id, f.Indexed); // the watcher's own, not the delete's
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFileShownTwice_BothItsFolders_AreReadAgain_AndBothTilesGoAtOnce(bool spelledOtherwise)
+    {
+        // Review round 11, R N-2 (X5): every folder that showed the file is counted and indexed again, not only the one
+        // whose tile was acted on; and both tiles leave the grid at once, the library's read after the delete held.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture(nested: true, nestedSpelledOtherwise: spelledOtherwise);
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Count(t => t.FileName == "t.jpg") == 2, Wait));
+            var both = f.Tiles.Where(t => t.FileName == "t.jpg").ToList();
+            var folders = both.Select(t => t.Item.RootId).Distinct().ToList();
+            Assert.Equal(2, folders.Count);
+            f.Vm.SetSelectedItems(both);
+            f.Indexed.Clear();
+            using var gate = new ManualResetEventSlim();
+            var holding = 1;
+            f.Library.ReadingContents = () =>
+            {
+                if (Volatile.Read(ref holding) == 1)
+                    gate.Wait(TimeSpan.FromSeconds(30));
+            };
+            try
+            {
+                f.Vm.DeleteCommand.Execute(both[0]);
+                Assert.True(Sta.PumpUntil(() => !f.Vm.IsDeleting, Wait));
+                Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "t.jpg"), TimeSpan.FromSeconds(5)),
+                    "a tile of the file waits for the library's read");
+            }
+            finally
+            {
+                Volatile.Write(ref holding, 0);
+                gate.Set();
+            }
+
+            Assert.True(Sta.PumpUntil(() => folders.All(id => f.Indexed.Contains(id)), Wait),
+                "a folder that showed the file wasn't indexed again");
+        });
+    }
+
+    [Fact]
     public void AfterADelete_AnUnwatchedFolderIsReindexed()
     {
         Sta.Run(() =>
@@ -674,6 +734,139 @@ public class DeleteFilesTests
             f.Delete("a.jpg");
 
             Assert.True(Sta.PumpUntil(() => f.Indexed.Contains(root), Wait)); // as after a move: its next run is now
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsIndexing, Wait));
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));
+            Assert.False(f.Library.IsWatching(root)); // re-indexed, not watched: as it was (the author's sweep 13, S18)
+        });
+    }
+
+    // The author's sweep 13 over Delete (round 11): the command's own guards. A command's Execute doesn't ask CanExecute
+    // (a menu item can be invoked as the state changes), so each is checked again inside.
+
+    [Fact]
+    public void ASecondDelete_WhileOneIsUnderWay_IsntStarted()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            using var hold = new ManualResetEventSlim();
+            f.Shell.Hold = hold;
+            try
+            {
+                f.Vm.DeleteCommand.Execute(f.Tile("a.jpg"));
+                Assert.True(Sta.PumpUntil(() => f.Shell.Calls.Count == 1, Wait));
+                f.Vm.DeleteCommand.Execute(f.Tile("b.jpg"));
+                f.Vm.DeletePermanentlyCommand.Execute(f.Tile("b.jpg"));
+            }
+            finally
+            {
+                hold.Set();
+            }
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsDeleting, Wait));
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));
+
+            Assert.Single(f.Questions);
+            Assert.Single(f.Shell.Calls);
+            Assert.True(File.Exists(f.PathOf("b.jpg")));
+        });
+    }
+
+    [Fact]
+    public void MoveTo_WhileADeleteIsUnderWay_IsntStarted()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var picked = 0;
+            f.Vm.PickMoveDestination = _ =>
+            {
+                picked++;
+                return null;
+            };
+            using var hold = new ManualResetEventSlim();
+            f.Shell.Hold = hold;
+            try
+            {
+                f.Vm.DeleteCommand.Execute(f.Tile("a.jpg"));
+                Assert.True(Sta.PumpUntil(() => f.Shell.Calls.Count == 1, Wait));
+                f.Vm.MoveToCommand.Execute(f.Tile("b.jpg"));
+                Assert.False(f.Vm.IsMoving);
+            }
+            finally
+            {
+                hold.Set();
+            }
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsDeleting, Wait));
+
+            Assert.Equal(0, picked);
+        });
+    }
+
+    [Fact]
+    public void ADelete_AsTheLibraryCloses_IsntStarted()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var a = f.Tile("a.jpg");
+            f.Vm.PrepareForClose(); // a switch or exit has begun
+
+            f.Vm.DeleteCommand.Execute(a);
+            f.Vm.DeletePermanentlyCommand.Execute(a);
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));
+
+            Assert.Empty(f.Questions);
+            Assert.Empty(f.Shell.Calls);
+            Assert.True(File.Exists(f.PathOf("a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void TheLibraryClosingDuringTheQuestion_DeletesNothing()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Vm.ConfirmDelete = _ =>
+            {
+                f.Vm.PrepareForClose(); // a switch or exit begins while the question is up
+                return new DeleteAnswer(Go: true, NeverAsk: false);
+            };
+
+            f.Vm.DeleteCommand.Execute(f.Tile("a.jpg"));
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));
+
+            Assert.Empty(f.Shell.Calls);
+            Assert.True(File.Exists(f.PathOf("a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void TheLibraryClosingDuringTheDelete_SaysNothingAfter_AndStartsNoRun()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            using var hold = new ManualResetEventSlim();
+            f.Shell.Hold = hold;
+            f.Shell.Busy.Add(f.PathOf("b.jpg")); // a summary would be shown: one in use
+            f.Select("a.jpg", "b.jpg");
+            f.Indexed.Clear();
+            try
+            {
+                f.Vm.DeleteCommand.Execute(f.Tile("a.jpg"));
+                Assert.True(Sta.PumpUntil(() => f.Shell.Calls.Count == 1, Wait));
+                f.Vm.PrepareForClose(); // a switch or exit begins as Windows deletes
+            }
+            finally
+            {
+                hold.Set();
+            }
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsDeleting, Wait));
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+
+            Assert.Empty(f.Summaries);
+            Assert.Empty(f.Indexed);
         });
     }
 
