@@ -193,6 +193,25 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void ARecentFolderOnAShareThatCantBeReached_IsKept_AndSaid()
+    {
+        // Review round 5, R nit 2: a share asleep or a VPN down isn't "no longer there": said so, and kept.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var away = @"\\no-such-host.invalid\share\Trips";
+            f.Remember(f.Trips, away);
+
+            f.MoveToRecent(away, "a.jpg");
+
+            Assert.Empty(f.Questions);
+            Assert.Equal("Nothing was moved: the folder “Trips” can't be reached right now (its drive or share may be away).", Assert.Single(f.Summaries));
+            Assert.Contains(away, f.History);
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
     public void AFolderGoneDuringTheMove_IsDropped()
     {
         Sta.Run(() =>

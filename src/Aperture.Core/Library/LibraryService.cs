@@ -558,7 +558,7 @@ public sealed class LibraryService : IDisposable
             {
                 try
                 {
-                    var done = FileDeleter.Delete([.. files.Select(f => f.Path)], permanent, shell, owner, linked.Token);
+                    var done = FileDeleter.Delete([.. files.Select(f => f.Path)], permanent, shell, owner, linked.Token, ReadAttributes);
                     var deleted = files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).ToList();
                     var removed = deleted.Count == 0 || RemoveRows(deleted);
                     if (!removed)
@@ -581,6 +581,9 @@ public sealed class LibraryService : IDisposable
     /// (root ids) whose rows a view should read again, and their counts. Not raised for a library shut down first.
     /// </summary>
     public event EventHandler<IReadOnlyList<long>>? DeletedRowsSettled;
+
+    /// <summary>Test seam: how a delete reads a path's attributes (null: File.GetAttributes): a drive made away.</summary>
+    internal Func<string, FileAttributes>? ReadAttributes { get; set; }
 
     /// <summary>Test seam: runs before each try at the deleted files' rows (given them), before the library is waited for.</summary>
     internal Action<IReadOnlyList<DeleteRequest>>? BeforeRemovingRows { get; set; }
@@ -662,8 +665,9 @@ public sealed class LibraryService : IDisposable
     }
 
     // The deleted files' rows, each only where it was read and only while the file is still gone (read once the library is
-    // held: a file restored as the library was waited for keeps its row), and their thumbnails; false when the library
-    // stayed busy (the caller tries again later, or the folder's next run removes them).
+    // held: a file restored as the library was waited for keeps its row; one whose drive or share is away now keeps it
+    // too), and their thumbnails; false when the library stayed busy (the caller tries again later, or the folder's next run
+    // removes them).
     private bool RemoveRows(IReadOnlyList<DeleteRequest> deleted)
     {
         BeforeRemovingRows?.Invoke(deleted);
@@ -681,7 +685,8 @@ public sealed class LibraryService : IDisposable
             cmd.CommandText = "DELETE FROM items WHERE root_id = @root AND rel_path = @rel RETURNING id;";
             var root = cmd.Parameters.Add("@root", Microsoft.Data.Sqlite.SqliteType.Integer);
             var rel = cmd.Parameters.Add("@rel", Microsoft.Data.Sqlite.SqliteType.Text);
-            foreach (var file in deleted.Where(f => !File.Exists(f.Path)))
+            var look = new Indexing.Indexer.Absence { ReadAttributes = ReadAttributes ?? File.GetAttributes }; // gone, not merely away
+            foreach (var file in deleted.Where(f => look.At(f.Path) == Indexing.Indexer.Absence.Look.Gone))
             {
                 foreach (var row in file.Rows)
                 {

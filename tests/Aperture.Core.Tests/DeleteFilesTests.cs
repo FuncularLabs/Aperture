@@ -710,7 +710,28 @@ public class DeleteFilesTests
         });
     }
 
+    [Fact]
+    public void AFileThatCantBeReached_StaysInTheGrid_AndIsSaid()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var trips = f.Photos.Combine("Photos", "Trips");
+            f.Library.ReadAttributes = path => path.StartsWith(trips, StringComparison.OrdinalIgnoreCase)
+                ? throw new IOException("The network path was not found.") // its drive away
+                : File.GetAttributes(path);
+
+            f.Delete("t.jpg");
+
+            Assert.Equal("Deleted 0 of 1 file.\n\nNot deleted:\n• 1 — couldn't be reached: its drive or share may be away", Assert.Single(f.Summaries));
+            Assert.Contains(f.Tiles, x => x.FileName == "t.jpg");
+            Assert.True(DbRows.Has(f.Library, "t.jpg"));
+            Assert.Empty(f.Shell.Calls);
+        });
+    }
+
     [Theory]
+    [InlineData(DeleteOutcome.Unreachable, "couldn't be reached: its drive or share may be away")]
     [InlineData(DeleteOutcome.InUse, "in use by another program")]
     [InlineData(DeleteOutcome.AccessDenied, "Windows didn't allow it")]
     [InlineData(DeleteOutcome.Kept, "kept: you chose to keep it at Windows' warning")]

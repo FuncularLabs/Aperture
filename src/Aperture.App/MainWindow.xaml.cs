@@ -32,6 +32,11 @@ public partial class MainWindow : Window
         ItemsList.SizeChanged += (_, _) => ViewModel?.SetGridWidth(GroupingWidth());
         // The toolbar's pill or box (0.9.3 item 4): its width, the actions' lines, the search's text.
         SearchFocused = () => SearchBox.IsKeyboardFocusWithin;
+        FocusSearchBox = () =>
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+        };
         Toolbar.SizeChanged += (_, _) => LayOutToolbar();
         ToolbarActions.SizeChanged += (_, _) => LayOutToolbar();
         foreach (var group in ToolbarActions.Children.OfType<FrameworkElement>())
@@ -548,6 +553,9 @@ public partial class MainWindow : Window
     /// <summary>Whether the search box has the keyboard focus (settable for tests: an off-screen window isn't activated).</summary>
     internal Func<bool> SearchFocused { get; set; }
 
+    /// <summary>Puts the cursor in the search box, its text selected (settable for tests: the focus is the window's to give).</summary>
+    internal Action FocusSearchBox { get; set; }
+
     /// <summary>A menu opened from the keyboard (Shift+F10, the menu key) has no pointer: WPF reports it at −1.</summary>
     internal static bool OpenedFromKeyboard(double left, double top) => left < 0 || top < 0;
     private bool _searchWanted; // opened (the pill, Ctrl+F, /) and not left since
@@ -562,15 +570,14 @@ public partial class MainWindow : Window
         if (!(key == Key.F && modifiers.HasFlag(ModifierKeys.Control)) && !(key == Key.Oem2 && modifiers == ModifierKeys.None))
             return false;
         ExpandSearch();
-        SearchBox.Focus();
-        SearchBox.SelectAll();
+        FocusSearchBox();
         return true;
     }
 
     private void OnSearchPillClick(object sender, RoutedEventArgs e)
     {
         ExpandSearch();
-        SearchBox.Focus();
+        FocusSearchBox();
     }
 
     // The box, laid out at its width before anything is focused or opened against it (the quick-picks: T3).

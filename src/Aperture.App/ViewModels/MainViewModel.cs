@@ -1774,12 +1774,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsMoving = true;
         try
         {
-            if (recent is not null && !await Task.Run(() => Directory.Exists(recent)))
+            if (recent is not null && await Task.Run(() => FolderLook.Of(recent)) is var presence && presence != FolderPresence.There)
             {
-                // Gone since it was used (R4): said before any question, read off the UI thread; it leaves the history.
-                ForgetDestination(recent);
+                // Gone since it was used (R4): said before any question, read off the UI thread; it leaves the history. Out of
+                // reach (a share asleep, a drive unplugged: review round 5, R nit 2) is said too, and kept.
+                if (presence == FolderPresence.Gone)
+                    ForgetDestination(recent);
                 if (!_closing)
-                    ShowMoveSummary($"Nothing was moved: the folder “{NameOf(recent)}” isn't there any more.");
+                {
+                    ShowMoveSummary(presence == FolderPresence.Gone
+                        ? $"Nothing was moved: the folder “{NameOf(recent)}” isn't there any more."
+                        : $"Nothing was moved: the folder “{NameOf(recent)}” can't be reached right now (its drive or share may be away).");
+                }
                 return;
             }
             if (_closing)
@@ -1801,7 +1807,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 [.. targets.Select(t => new MoveRequest(t.FullPath, t.Item.RootId, t.Item.RelPath))], at.FolderPath, at.RootId);
             // The history first: a move that finishes as the library is switched is remembered too (R2). (At exit the window
             // waits for the library on the UI thread: this never runs then, and the folder isn't remembered.)
-            RememberDestination(at.FolderPath, moves);
+            await RememberDestinationAsync(at.FolderPath, moves);
             if (_closing)
                 return;
 
@@ -1895,6 +1901,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         DeleteOutcome.TooLong => "its path is too long",
         DeleteOutcome.Stopped => "not reached: Aperture stopped the delete",
         DeleteOutcome.NameReadAsAnother => "Windows reads its name as another file's, so it wasn't touched",
+        DeleteOutcome.Unreachable => "couldn't be reached: its drive or share may be away",
         _ => "couldn't be deleted",
     };
 
@@ -1976,12 +1983,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     // Move to's history after a move (0.9.3 item 2): a folder that took a file is remembered; one every file found gone is
-    // forgotten; a move that moved nothing for any other reason changes nothing.
-    private void RememberDestination(string folder, IReadOnlyList<FileMove> moves)
+    // forgotten, if it's gone and not just out of reach (looked at off the UI thread: review round 5, R nit 2); a move that
+    // moved nothing for any other reason changes nothing.
+    private async Task RememberDestinationAsync(string folder, IReadOnlyList<FileMove> moves)
     {
         if (moves.Any(m => m.Outcome is MoveOutcome.Moved or MoveOutcome.MovedTagsBehind))
             Prefs.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, folder, DateTime.UtcNow.Ticks) });
-        else if (moves.Count > 0 && moves.All(m => m.Outcome == MoveOutcome.DestinationGone))
+        else if (moves.Count > 0 && moves.All(m => m.Outcome == MoveOutcome.DestinationGone)
+                 && await Task.Run(() => FolderLook.Of(folder)) == FolderPresence.Gone)
             ForgetDestination(folder);
     }
 

@@ -98,16 +98,18 @@ public class MoveToMenuTests
         });
     }
 
-    [Fact]
-    public void ALibrarySwitch_LetsGoOfTheTileTheMenuWasMadeFor()
+    [Theory]
+    [InlineData(true)]  // a submenu of recent folders
+    [InlineData(false)] // a leaf holding the tile and the old view's command (review round 5, R nit 3)
+    public void ALibrarySwitch_LetsGoOfTheTileTheMenuWasMadeFor(bool history)
     {
         // Review round 4, R F-1: the menu's Move to item held the tile (and through it the old library's view) after a
         // switch, until a tile menu was next opened in the new library.
-        WithMenu([@"C:\Old"], (window, vm, tile, menu) =>
+        WithMenu(history ? [@"C:\Old"] : [], (window, vm, tile, menu) =>
         {
             window.PrepareTileMenu(tile, ModifierKeys.None, fromKeyboard: false);
             var move = Item(menu, "MoveToItem");
-            Assert.NotEmpty(move.Items);
+            Assert.True(history ? move.Items.Count > 0 : move.CommandParameter == tile);
             using var data = new TempDir();
             using var other = new LibraryService(data.Path);
             var next = new MainViewModel(other, new ThumbnailService(other));

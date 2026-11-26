@@ -152,6 +152,63 @@ public class FileDeleterTests
     }
 
     [Fact]
+    public void AFileOnAShareThatCantBeReached_IsntCountedDeleted()
+    {
+        // Review round 5, R-1: File.Exists says false for a file that's away (its drive unplugged, its share asleep) as for
+        // one that's gone; counted deleted, its row went and nothing was said, the file untouched.
+        var shell = new RecordingShell(FileDeleter.Windows);
+
+        var done = FileDeleter.Delete([@"\\no-such-host.invalid\share\a.jpg"], permanent: false, shell, IntPtr.Zero, CancellationToken.None);
+
+        Assert.Equal(DeleteOutcome.Unreachable, Assert.Single(done).Outcome);
+        Assert.Empty(shell.Asked);
+    }
+
+    // Attributes read as a drive that's away answers for everything under it: "the network path was not found".
+    private static Func<string, FileAttributes> Away(string under, Func<bool>? when = null) => path =>
+        path.StartsWith(under, StringComparison.OrdinalIgnoreCase) && (when?.Invoke() ?? true)
+            ? throw new IOException("The network path was not found.")
+            : File.GetAttributes(path);
+
+    [Fact]
+    public void AFileOnADriveThatsAway_IsntCountedDeleted()
+    {
+        using var dir = new TempDir();
+        var sub = dir.Combine("sub");
+        Directory.CreateDirectory(sub);
+        var a = Path.Combine(sub, "a.jpg");
+        File.WriteAllText(a, "x");
+        var shell = new RecordingShell(FileDeleter.Windows);
+
+        var done = FileDeleter.Delete([a], permanent: true, shell, IntPtr.Zero, CancellationToken.None, Away(sub));
+
+        Assert.Equal(DeleteOutcome.Unreachable, Assert.Single(done).Outcome);
+        Assert.Empty(shell.Asked);
+        Assert.True(File.Exists(a));
+    }
+
+    [Fact]
+    public void AFileThatCantBeLookedAtAfterWindows_IsntCountedDeleted()
+    {
+        // The share dropped as Windows went: what Windows didn't delete, and can't be looked at now, isn't counted deleted.
+        using var dir = new TempDir();
+        var sub = dir.Combine("sub");
+        Directory.CreateDirectory(sub);
+        var a = Path.Combine(sub, "a.jpg");
+        File.WriteAllText(a, "x");
+        var away = false;
+        var shell = new ScriptedShell(paths =>
+        {
+            away = true; // away, as Windows answers
+            return new ShellDeleteRun([new ShellItemResult(paths[0], unchecked((int)0x80070035), false)], Aborted: true); // network path not found
+        });
+
+        var done = FileDeleter.Delete([a], permanent: true, shell, IntPtr.Zero, CancellationToken.None, Away(sub, () => away));
+
+        Assert.Equal(DeleteOutcome.Unreachable, Assert.Single(done).Outcome);
+    }
+
+    [Fact]
     public void ANameReadAsAnother_IsNotDeleted()
     {
         // "a.jpg." is read by Windows' usual rules as "a.jpg": deleting it would delete a.jpg (X6). Permanent mode, so a

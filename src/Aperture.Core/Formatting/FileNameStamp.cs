@@ -10,11 +10,13 @@ public static partial class FileNameStamp
 {
     // Words cameras, phones and apps start a name with, or put in it: IMG_…, PXL_…, GOPR/GH/GX (GoPro), DJI_…, _MG_ and MVI_
     // (Canon), MAH… (Sony), FB_IMG_… (Facebook), IMG-…-WA0001 and "WhatsApp Image …" (WhatsApp), WIN_… (the Windows Camera
-    // app), photo_… (Telegram), "Screenshot …".
+    // app), photo_… (Telegram), signal-… (Signal), …_iOS (an iPhone's, uploaded by OneDrive), RPReplay_… (an iPhone's screen
+    // recording), "Screenshot …".
     private static readonly HashSet<string> Boilerplate = new(StringComparer.OrdinalIgnoreCase)
     {
         "IMG", "VID", "PXL", "MVIMG", "DSC", "DSCN", "DSCF", "PANO", "GOPR", "GH", "GX", "DJI", "MG", "MVI", "MAH", "FB",
-        "WA", "WhatsApp", "WIN", "Screenshot", "Screen", "Shot", "Recording", "Image", "Video", "Photo",
+        "WA", "WhatsApp", "WIN", "Screenshot", "Screen", "Shot", "Recording", "Image", "Video", "Photo", "iOS", "signal",
+        "RPReplay",
     };
 
     // Words a camera puts after a stamp or a counter (PXL_….MP / .NIGHT / .PORTRAIT, …_BURST001_COVER, WIN_…_Pro, "… at
@@ -22,13 +24,14 @@ public static partial class FileNameStamp
     // a name.
     private static readonly HashSet<string> AfterAStamp = new(StringComparer.OrdinalIgnoreCase)
     {
-        "MP", "NIGHT", "PORTRAIT", "COVER", "BURST", "HDR", "Pro", "at", "AM", "PM",
+        "MP", "NIGHT", "PORTRAIT", "COVER", "BURST", "HDR", "RAW", "Final", "Pro", "at", "AM", "PM",
     };
 
     /// <summary>
     /// True when nothing is left of <paramref name="fileName"/> but boilerplate: its extension gone, every run of letters
     /// in it is a camera's word (<see cref="Boilerplate"/>; <see cref="AfterAStamp"/> only in a name with a stamp or a
-    /// counter), or a single Latin letter beside a digit (the T of an ISO stamp, the E of an iPhone edit); digits (the
+    /// counter), or a single Latin letter beside a digit, or one separator from one (the T of an ISO stamp, the E of an
+    /// iPhone edit, DJI's _D); digits (the
     /// stamp, a counter) and separators say nothing. A name with no letters at all is a stamp or a counter.
     /// </summary>
     public static bool IsJustAStamp(string fileName)
@@ -46,8 +49,18 @@ public static partial class FileNameStamp
         return true;
     }
 
-    private static bool BesideADigit(string name, int at) =>
-        (at > 0 && char.IsAsciiDigit(name[at - 1])) || (at + 1 < name.Length && char.IsAsciiDigit(name[at + 1]));
+    // Next to a digit, or one separator away from one (DJI's …_0001_D: review round 5, R nit 5).
+    private static bool BesideADigit(string name, int at) => DigitNear(name, at - 1, -1) || DigitNear(name, at + 1, +1);
+
+    private static bool DigitNear(string name, int i, int step)
+    {
+        if (i < 0 || i >= name.Length)
+            return false;
+        if (char.IsAsciiDigit(name[i]))
+            return true;
+        var next = i + step;
+        return name[i] is '_' or '-' or '.' or ' ' && next >= 0 && next < name.Length && char.IsAsciiDigit(name[next]);
+    }
 
     [GeneratedRegex(@"\p{L}+")]
     private static partial Regex Letters();

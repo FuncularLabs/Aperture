@@ -172,8 +172,11 @@ public class ToolbarLayoutTests
         {
             var focused = true;
             v.Window.SearchFocused = () => focused; // the click's focus, held whatever else takes activation meanwhile
+            var focusedOn = new List<bool>();
+            v.Window.FocusSearchBox = () => focusedOn.Add(v.Search.IsVisible); // the cursor put in the box (review round 5, R nit 4)
             v.Pill.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Settle();
+            Assert.Equal([true], focusedOn); // once, the box already shown
             Assert.True(v.Search.IsVisible);
             Assert.False(v.Pill.IsVisible);
             AssertNothingCutOffOrCovered(v, 800); // the actions make room (they wrap)
@@ -197,11 +200,14 @@ public class ToolbarLayoutTests
         WithWindow(800, v =>
         {
             Assert.False(v.Search.IsVisible);
+            var focusedOn = new List<bool>();
+            v.Window.FocusSearchBox = () => focusedOn.Add(v.Search.IsVisible); // the cursor put in the box (review round 5, R nit 4)
 
             Assert.True(v.Window.SearchKey(key, modifiers));
             v.Window.SearchFocused = () => true; // the key's focus, held (see the class's note)
             Settle();
 
+            Assert.Equal([true], focusedOn); // expanded before it was focused: a collapsed box can't take focus
             Assert.True(v.Search.IsVisible);
         });
     }

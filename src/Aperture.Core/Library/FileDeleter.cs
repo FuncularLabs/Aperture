@@ -26,6 +26,12 @@ public enum DeleteOutcome
 
     /// <summary>Not deleted, for a reason Windows didn't say plainly.</summary>
     NotDeleted,
+
+    /// <summary>
+    /// Couldn't be looked at: its drive or share is away, or this user may not look (0.9.3 review round 5). Not counted
+    /// deleted: File.Exists says false for it as for a file that's gone, and away is not gone.
+    /// </summary>
+    Unreachable,
 }
 
 /// <summary>A file asked to be deleted, and what became of it.</summary>
@@ -124,21 +130,38 @@ public static class FileDeleter
     /// Deletes <paramref name="paths"/>, permanently or to the Recycle Bin: one outcome per path, in order. Blocks until
     /// Windows is done (call it off the UI thread); <paramref name="ct"/> stops it before the next file.
     /// </summary>
+    /// <param name="readAttributes">How a path's attributes are read (null: File.GetAttributes): a test makes a drive away.</param>
     public static IReadOnlyList<FileDelete> Delete(
-        IReadOnlyList<string> paths, bool permanent, IShellDelete shell, IntPtr owner, CancellationToken ct)
+        IReadOnlyList<string> paths, bool permanent, IShellDelete shell, IntPtr owner, CancellationToken ct,
+        Func<string, FileAttributes>? readAttributes = null)
     {
+        readAttributes ??= File.GetAttributes;
         var outcomes = new DeleteOutcome?[paths.Count];
         var toWindows = new List<int>();
+        // Gone, there, or out of reach, as the indexer tells them apart (review round 5, R-1: a file on a drive or share
+        // that's away isn't gone; counted deleted, its row went and nothing was said).
+        var before = new Indexing.Indexer.Absence { ReadAttributes = readAttributes };
         for (var i = 0; i < paths.Count; i++)
         {
             if (ct.IsCancellationRequested)
                 outcomes[i] = DeleteOutcome.Stopped;
             else if (FileMoves.IsReadAsAnotherName(paths[i]))
                 outcomes[i] = DeleteOutcome.NameReadAsAnother; // Windows would delete the other file (X6)
-            else if (!File.Exists(paths[i]))
-                outcomes[i] = DeleteOutcome.Deleted; // already gone
             else
-                toWindows.Add(i);
+            {
+                switch (before.At(paths[i]))
+                {
+                    case Indexing.Indexer.Absence.Look.Gone:
+                        outcomes[i] = DeleteOutcome.Deleted; // already gone
+                        break;
+                    case Indexing.Indexer.Absence.Look.OutOfReach:
+                        outcomes[i] = DeleteOutcome.Unreachable;
+                        break;
+                    default:
+                        toWindows.Add(i);
+                        break;
+                }
+            }
         }
         if (toWindows.Count > 0)
         {
@@ -146,11 +169,15 @@ public static class FileDeleter
             var said = new Dictionary<string, ShellItemResult>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in run.Items)
                 said.TryAdd(item.Path, item);
+            var after = new Indexing.Indexer.Absence { ReadAttributes = readAttributes }; // afresh: the operation changed what's there
             foreach (var i in toWindows)
             {
                 said.TryGetValue(paths[i], out var item);
                 var stopped = item?.Stopped == true || (item?.HResult is null && ct.IsCancellationRequested);
-                outcomes[i] = Classify(File.Exists(paths[i]), item?.HResult, stopped, run.Aborted);
+                var look = after.At(paths[i]);
+                outcomes[i] = look == Indexing.Indexer.Absence.Look.OutOfReach
+                    ? DeleteOutcome.Unreachable // away now (a share dropped as Windows went): not counted deleted
+                    : Classify(look != Indexing.Indexer.Absence.Look.Gone, item?.HResult, stopped, run.Aborted);
             }
         }
         return [.. paths.Select((p, i) => new FileDelete(p, outcomes[i] ?? DeleteOutcome.NotDeleted))];

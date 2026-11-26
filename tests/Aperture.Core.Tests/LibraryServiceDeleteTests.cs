@@ -402,6 +402,68 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
+    public async Task AFileThatCantBeLookedAt_KeepsItsRow()
+    {
+        // Review round 5, R-1: away is not gone: the row stays for when it's back.
+        using var f = new Fixture(Path.Combine("sub", "a.jpg"), "b.jpg");
+        var a = f.Photos.Combine("sub", "a.jpg");
+        var request = f.Request("a.jpg") with { Path = a }; // the file where it is, in sub
+        var sub = f.Photos.Combine("sub");
+        f.Library.ReadAttributes = path => path.StartsWith(sub, StringComparison.OrdinalIgnoreCase)
+            ? throw new IOException("The network path was not found.") // its drive away
+            : File.GetAttributes(path);
+
+        var result = await f.Library.DeleteFilesAsync([request], permanent: true, new FakeShell(), IntPtr.Zero);
+
+        Assert.Equal(DeleteOutcome.Unreachable, Assert.Single(result.Files).Outcome);
+        Assert.True(DbRows.Has(f.Library, "a.jpg"));
+        Assert.True(File.Exists(a));
+    }
+
+    [Fact]
+    public async Task ABusyDelete_KeepsOutOnlyWhatWasDeleted()
+    {
+        // Review round 5, D N3: a file the delete couldn't delete (in use) stays in what the library reads, and in its count.
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5);
+        var before = f.Library.CountForRoot(f.Root.Id);
+        var shell = new FakeShell();
+        shell.Busy.Add(f.Photos.Combine("c.jpg"));
+        DeleteResult result;
+        using (HoldTheLibrary(f.Library))
+            result = await f.Library.DeleteFilesAsync([f.Request("a.jpg"), f.Request("c.jpg")], permanent: true, shell, IntPtr.Zero);
+
+        Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.InUse], result.Files.Select(d => d.Outcome));
+        Assert.Contains(f.Rows, r => r.Item.FileName == "c.jpg");
+        Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg");
+        Assert.Equal(before - 1, f.Library.CountForRoot(f.Root.Id));
+    }
+
+    [Fact]
+    public async Task ABusyDelete_CountsOffOnlyItsOwnFoldersRow()
+    {
+        // Review round 5, D N2: two folders of one library holding the same path inside them (two copies of a tree): a busy
+        // delete of one copy takes nothing off the other folder's count.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        using var copy = new TempDir();
+        TestImages.Write(copy.Combine("a.jpg"), 32, 24);
+        var twin = f.Library.AddRoot(copy.Path, "Copy");
+        f.Library.IndexRoot(twin);
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5);
+        var first = f.Library.CountForRoot(f.Root.Id);
+        var second = f.Library.CountForRoot(twin.Id);
+        var request = new DeleteRequest(f.Photos.Combine("a.jpg"),
+            [.. f.Rows.Where(r => r.Item.RootId == f.Root.Id && r.Item.FileName == "a.jpg").Select(r => new ItemKey(r.Item.RootId, r.Item.RelPath))]);
+        using (HoldTheLibrary(f.Library))
+            await f.Library.DeleteFilesAsync([request], permanent: true, new FakeShell(), IntPtr.Zero);
+
+        Assert.Equal(first - 1, f.Library.CountForRoot(f.Root.Id));
+        Assert.Equal(second, f.Library.CountForRoot(twin.Id));
+    }
+
+    [Fact]
     public async Task AShutdown_StopsTheRetries()
     {
         using var f = new Fixture("a.jpg");

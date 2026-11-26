@@ -54,6 +54,11 @@ public class FileNameStampTests
     [InlineData("MAH00001.MP4")]                       // Sony's
     [InlineData("FB_IMG_1542345678901.jpg")]           // saved from Facebook
     [InlineData("IMG_20180101_120000_HDR.jpg")]        // Android's HDR
+    [InlineData("20261114_183612000_iOS.jpg")]         // an iPhone's, uploaded by OneDrive (review round 5, R nit 5)
+    [InlineData("DJI_20231014123456_0001_D.JPG")]      // newer DJI: a letter after its counter
+    [InlineData("PXL_20211028_123456789.RAW-01.MP.COVER.jpg")] // Pixel's RAW+JPEG
+    [InlineData("signal-2026-11-14-183612.jpg")]       // Signal
+    [InlineData("RPReplay_Final1605123456.MP4")]       // an iPhone's screen recording
     [InlineData("IMG_0042a.jpg")]                      // …after them too (review round 2, D nit 2)
     [InlineData("WhatsApp Image 2026-11-14 at 6.36.12 PM.jpeg")] // a 12-hour time (review round 2, R nit 4)
     [InlineData("Screenshot 2026-11-14 at 6.36.12 AM.png")]
@@ -77,6 +82,8 @@ public class FileNameStampTests
     [InlineData("Night.jpg")]
     [InlineData("PM.jpg")]
     [InlineData("HDR.jpg")]
+    [InlineData("Final.jpg")]
+    [InlineData("IMG_1234-edited.jpg")]                     // a word of the user's: a name (a question for Paul)
     [InlineData("Cover.jpg")]
     [InlineData("A.jpg")]                                   // a letter alone is a name (review round 1, D nit 5)
     [InlineData("x.png")]
