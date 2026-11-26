@@ -120,12 +120,34 @@ public class FolderNavTests
     [Fact]
     public void OpenContainingFolder_AsTheLibraryCloses_OpensNothing()
     {
-        // The author's sweep 13 (review round 11): the look is off the UI thread; a switch or exit begun since opens nothing.
+        // The author's sweep 13 (review round 11): a switch or exit begun first opens nothing.
         Sta.Run(() =>
         {
             using var f = new Fixture();
             var top = f.Top(f.Disk.Combine("A", "Pictures"));
             f.Vm.PrepareForClose();
+
+            f.Vm.OpenFolderLocationCommand.Execute(top);
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+
+            Assert.Empty(f.Shown);
+        });
+    }
+
+    [Fact]
+    public void OpenContainingFolder_TheLibraryClosingDuringTheLook_OpensNothing()
+    {
+        // Review round 12, R N-4: the look is off the UI thread; a switch or exit begun while it runs opens nothing either.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            var ui = Dispatcher.CurrentDispatcher;
+            f.Vm.FolderIsThere = path =>
+            {
+                ui.Invoke(f.Vm.PrepareForClose);
+                return Directory.Exists(path);
+            };
 
             f.Vm.OpenFolderLocationCommand.Execute(top);
             Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));

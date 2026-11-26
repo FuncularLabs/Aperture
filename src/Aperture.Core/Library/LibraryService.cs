@@ -755,6 +755,12 @@ public sealed class LibraryService : IDisposable
             return _watchers.ContainsKey(rootId);
     }
 
+    /// <summary>
+    /// Test seam: how long a folder's watcher waits for its changes to settle before it says so (0.9.3 review round 12, R
+    /// N-1: a test of what a delete starts, told apart from what the watcher does after it).
+    /// </summary>
+    internal int WatchDebounceMs { get; set; } = 500;
+
     public void Watch(Root root)
     {
         if (!Directory.Exists(root.Path))
@@ -767,7 +773,7 @@ public sealed class LibraryService : IDisposable
             if (_watchersClosed || _watchers.ContainsKey(root.Id))
                 return;
 
-            var watcher = new RootWatcher(root.Path, includeSubdirectories: root.Recursive);
+            var watcher = new RootWatcher(root.Path, WatchDebounceMs, includeSubdirectories: root.Recursive);
             watcher.Changed += (_, _) => RootChanged?.Invoke(this, root.Id);
             watcher.Start();
             _watchers[root.Id] = watcher;

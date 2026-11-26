@@ -94,6 +94,23 @@ public class TileNameLineTests
         }, format: "{alias ?? name}");
     }
 
+    [Theory]
+    [InlineData("{date:H} · {alias}")]                 // one letter: read as a standard format, which H isn't
+    [InlineData("{mtime:HH.mm'}")]                     // a quote left open
+    public void ACaptionFormatDotNetCantRead_StillBuildsTheGrid(string format)
+    {
+        // Review round 12, D-1 (Major): a format .NET can't read threw out of the name line, which reads the caption in
+        // code (the template's binding swallowed it in 0.9.2): the grid's build failed, and Aperture with it, at every
+        // launch (the format is the library's). The caption is empty, as 0.9.2 showed it; so it doesn't show the name.
+        WithGrid(["2026-11-14 18.36.12.jpg", "beach.jpg"], (vm, tiles) =>
+        {
+            var beach = tiles.Single(t => t.FileName == "beach.jpg");
+            Assert.Equal("", beach.Caption);
+            Assert.Equal("beach.jpg", beach.NameLine);
+            Assert.True(vm.TilesShowNames);
+        }, format: format);
+    }
+
     [Fact]
     public void TheFlag_FollowsWhatsInView()
     {

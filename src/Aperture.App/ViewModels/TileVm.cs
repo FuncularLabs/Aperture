@@ -92,8 +92,25 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
     public string NameLine => _nameLine ??=
         FileNameStamp.IsJustAStamp(FileName) || Caption.Contains(FileName, StringComparison.OrdinalIgnoreCase) ? "" : FileName;
 
-    /// <summary>Caption rendered from the user's tokenized format string.</summary>
-    public string Caption => CaptionFormatter.Format(_captionFormat, Item, Row.RootAlias);
+    /// <summary>
+    /// Caption rendered from the user's tokenized format string. A format .NET can't read (`{date:H}`, a quote left open)
+    /// is an empty caption, as the template's binding showed it in 0.9.2: never thrown, as the name line reads it in code
+    /// (0.9.3 review round 12, D-1: the grid's build failed, and Aperture with it, at every launch).
+    /// </summary>
+    public string Caption
+    {
+        get
+        {
+            try
+            {
+                return CaptionFormatter.Format(_captionFormat, Item, Row.RootAlias);
+            }
+            catch (FormatException)
+            {
+                return "";
+            }
+        }
+    }
 
     public string Tooltip
     {

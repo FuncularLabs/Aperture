@@ -666,18 +666,22 @@ public class DeleteFilesTests
     public void AfterADelete_AWatchedFolder_FollowsByItsWatcher()
     {
         // Review round 11, R N-1 (X5: "neither watched nor paused"; Move's sibling:
-        // MoveFilesTests.AfterAMove_AWatchedFolder_FollowsByItsWatcher): no run is started by the delete itself.
+        // MoveFilesTests.AfterAMove_AWatchedFolder_FollowsByItsWatcher): no run is started by the delete itself. The
+        // watcher's own run, which starts the same way, waits past the test (review round 12, R N-1: asserted inside its
+        // half-second, the test leaned on the delete being quicker).
         Sta.Run(() =>
         {
             using var f = new Fixture();
             var root = f.Vm.Roots.Single();
+            f.Library.WatchDebounceMs = 60_000;
             f.Library.Watch(root.Model);
             f.Indexed.Clear();
 
             f.Delete("a.jpg");
+            Sta.PumpUntil(() => false, TimeSpan.FromSeconds(1)); // longer than the watcher's usual wait, and the delete's tail
 
             Assert.False(File.Exists(f.PathOf("a.jpg")));
-            Assert.DoesNotContain(root.Id, f.Indexed); // the watcher's own, not the delete's
+            Assert.DoesNotContain(root.Id, f.Indexed);
         });
     }
 

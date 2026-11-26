@@ -44,9 +44,11 @@ public sealed class MediaItem
     /// </summary>
     public DateTime BestDate => ShownDate;
 
-    // The date shown, in ticks, once read: -1 until then. A long is read and written whole, so the grid's build thread
-    // and the UI thread never see half of one; both work it out alike (the times it's made from are init-only).
-    private long _shownTicks = -1;
+    // The date shown, once read (null until then), boxed: a reference is read and written whole, so the grid's build thread
+    // and the UI thread never see half of one; both work it out alike (the times it's made from are init-only). A date
+    // keeps its kind so: a file's time read in the PC's own zone is local time and says so, as {mtime}'s does (bare ticks
+    // lost it: review round 12, D-2).
+    private object? _shown;
 
     /// <summary>
     /// The date shown for it: the EXIF taken date if present (wall-clock), else the file's time in local time. Worked out
@@ -56,10 +58,11 @@ public sealed class MediaItem
     {
         get
         {
-            var ticks = Interlocked.Read(ref _shownTicks);
-            if (ticks < 0)
-                Interlocked.Exchange(ref _shownTicks, ticks = (TakenUtc ?? LocalClock.FromUtc(MTimeUtc)).Ticks);
-            return new DateTime(ticks);
+            if (Volatile.Read(ref _shown) is DateTime shown)
+                return shown;
+            shown = TakenUtc ?? LocalClock.FromUtc(MTimeUtc);
+            Volatile.Write(ref _shown, shown);
+            return shown;
         }
     }
 }

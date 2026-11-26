@@ -248,6 +248,41 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
+    public async Task ABusyDeleteOfAFileInTwoFolders_SettlesBothFolders()
+    {
+        // Review round 12, R N-3 (X5: settled, the view reads the folders' rows and counts again; "a file shown twice"):
+        // both folders that held the file are said settled, not only its first row's (round 4's R F-4 was per file).
+        using var f = new Fixture(Path.Combine("Trips", "t.jpg"), "a.jpg");
+        var trips = f.Library.AddRoot(f.Photos.Combine("Trips"), "Trips");
+        f.Library.IndexRoot(trips);
+        var request = new DeleteRequest(f.Photos.Combine("Trips", "t.jpg"), f.Request("t.jpg").Rows);
+        Assert.Equal(2, request.Rows.Count);
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var settled = new List<long>();
+        f.Library.DeletedRowsSettled += (_, roots) =>
+        {
+            lock (settled)
+                settled.AddRange(roots);
+        };
+        using (HoldTheLibrary(f.Library))
+        {
+            await f.Library.DeleteFilesAsync([request], permanent: true, new FakeShell(), IntPtr.Zero);
+            TestImages.Write(f.Photos.Combine("Trips", "t.jpg"), 32, 24); // restored as the library is busy
+        }
+
+        Assert.True(Eventually(() =>
+        {
+            lock (settled)
+                return settled.Count > 0;
+        }), "nothing said");
+        lock (settled)
+            Assert.Equal(new[] { f.Root.Id, trips.Id }.Order(), settled.Distinct().Order());
+        Assert.Equal(2, f.Rows.Count(r => r.Item.FileName == "t.jpg")); // back: both its rows kept
+        Assert.Equal(1, f.Library.CountForRoot(trips.Id));               // and counted in the other folder again
+    }
+
+    [Fact]
     public async Task AFileRestoredWhileTheRetryWaitsForTheLibrary_KeepsItsRow()
     {
         // Review round 2, D-1 (c): whether the file is back is read once the library is held, not before the wait for it.

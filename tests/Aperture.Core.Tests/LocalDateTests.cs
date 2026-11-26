@@ -195,6 +195,18 @@ public class LocalDateTests
     }
 
     [Fact]
+    public void TheDateToken_KeepsTheKindTheMtimeTokenHas()
+    {
+        // Review round 12, D-2 (D4: the tokens read as before): in the PC's own zone, a file's time read there is local
+        // time, and says so ({date:K}, {date:o}), as {mtime} does; kept as bare ticks, {date} lost it.
+        var item = Row("screen.png", new DateTime(2026, 11, 15, 0, 36, 0, DateTimeKind.Utc), null).Item;
+
+        Assert.Equal(DateTimeKind.Local, item.ShownDate.Kind);
+        Assert.Equal(CaptionFormatter.Format("{mtime:o}", item, ""), CaptionFormatter.Format("{date:o}", item, ""));
+        Assert.Equal(CaptionFormatter.Format("{mtime:HH.mm K}", item, ""), CaptionFormatter.Format("{date:HH.mm K}", item, ""));
+    }
+
+    [Fact]
     public void TheDateShown_IsWorkedOutOnce()
     {
         // The sort reads it n log n times: it's worked out the first time, and kept (test-plan review m4).

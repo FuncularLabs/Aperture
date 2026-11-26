@@ -1241,9 +1241,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (node is null || string.IsNullOrEmpty(node.FullPath))
             return;
         var path = node.FullPath;
-        if (await Task.Run(() => Directory.Exists(path)) && !_closing)
+        if (await Task.Run(() => FolderIsThere(path)) && !_closing)
             ShowInExplorer(path);
     }
+
+    /// <summary>Whether a folder Open containing folder shows is there (off the UI thread); a seam (a switch during it: tests).</summary>
+    internal Func<string, bool> FolderIsThere { get; set; } = Directory.Exists;
 
     // --- Sync status pill ----------------------------------------------------
 
