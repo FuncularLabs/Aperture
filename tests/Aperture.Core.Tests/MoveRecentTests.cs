@@ -317,6 +317,59 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void AFolderPickedInShortAndLongNames_WhoseLongNameEndsInADot_IsSaid_NotMovedIntoItsTwin()
+    {
+        // Review round 24, R N-2: "Trips." (made from a Mac) beside Trips, picked in short names but its own (it has none):
+        // read with a trailing dot read away, the files went into Trips, and Trips was remembered. It's said, as a pick of
+        // "Trips." is below 260 characters (R4), and nothing moves.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var odd = f.Outside.Combine("Trips.");
+            Directory.CreateDirectory(@"\\?\" + odd);
+            Directory.CreateDirectory(f.Outside.Combine("Trips"));
+            try
+            {
+                f.PickAndMove(ShortPath.Of(f.Outside.Path) + @"\Trips.", "a.jpg");
+
+                Assert.Equal(MainViewModel.NothingMovedInto("Trips."), Assert.Single(f.Summaries));
+                Assert.Empty(f.History);
+                Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+                Assert.Empty(Directory.EnumerateFiles(f.Outside.Combine("Trips")));
+            }
+            finally
+            {
+                Directory.Delete(@"\\?\" + odd, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public void OnlyAFolderPicked_IsSpeltAsWindowsPathCallsSpellIt_OnTheUiThread()
+    {
+        // Review round 24, R N-3: the spelling reads the disk for a short name (a ~ in the path: on a share away, up to 42 s:
+        // round 18, R F-1). A folder picked is spelt where it's picked; a recent one never is, there: its name is read off
+        // the UI thread with its look.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var spelt = new List<string>();
+            f.Vm.SpellAsPathCalls = path =>
+            {
+                spelt.Add(path);
+                return FileMoves.AsPathCallsSpellIt(path);
+            };
+            f.Remember(f.Trips);
+
+            f.MoveToRecent(f.Trips, "a.jpg");
+
+            Assert.Empty(spelt);
+            f.PickAndMove(f.Trips, "b.jpg");
+            Assert.Equal([f.Trips], spelt);
+        });
+    }
+
+    [Fact]
     public void AFolderPickedThroughADevicesName_IsSaid_AndNotRemembered()
     {
         // Review round 22, R-2: R4's rule holds for a folder picked as for a recent one: "…\NUL\Trips" is said, nothing is

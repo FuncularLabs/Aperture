@@ -326,20 +326,37 @@ public sealed class FileMoves(ApertureDatabase database)
     /// review round 23, R-1): in a process that isn't long-path aware, as Aperture.exe isn't, the shell spells a path of 260
     /// characters or more with \\?\ (a share's with \\?\UNC\), or in short (8.3) names where the volume keeps them. The
     /// prefix is taken off a drive's or a share's path, and short names are read as their long ones (from the disk: a ~ in
-    /// it). Nothing else is changed: what Windows' path calls read the path as is asked after (a name such as "Trips.").
+    /// it; a path that isn't there is as given). Nothing else is changed: what Windows' path calls read the path as is asked
+    /// after (a name such as "Trips.").
     /// </summary>
     public static string AsPathCallsSpellIt(string shellPath)
     {
-        var path = shellPath;
-        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
-            path = @"\\" + path[8..];
-        else if (path.Length >= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) && char.IsAsciiLetter(path[4])
-                 && path[5] == ':' && path[6] == '\\')
-            path = path[4..];
-        // GetFullPath reads short names as their long ones after the rest of its read, so a long name is given back as it
-        // is on the disk ("Trips." too). A path the shell gives is one Windows takes.
-        return path.Contains('~') ? Path.GetFullPath(path) : path;
+        var path = WithoutPrefix(shellPath);
+        if (!path.Contains('~'))
+            return path;
+        // Each name as it is on the disk, read through \\?\, which takes every name as written: GetFullPath read away a long
+        // name's trailing dot before it read the short names, so "Trips." (no short name) beside short ones was spelt "Trips"
+        // (review round 24, R N-2).
+        var buffer = new char[32_768];
+        var length = GetLongPathName(path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path,
+            buffer, buffer.Length);
+        return length is > 0 and < 32_768 ? WithoutPrefix(new string(buffer, 0, (int)length)) : path;
     }
+
+    // A drive's or a share's path without the \\?\ (or \\?\UNC\) that takes it as written; any other path as it is.
+    private static string WithoutPrefix(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + path[8..];
+        if (path.Length >= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) && char.IsAsciiLetter(path[4])
+            && path[5] == ':' && path[6] == '\\')
+            return path[4..];
+        return path;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "GetLongPathNameW",
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathName(string shortPath, [System.Runtime.InteropServices.Out] char[] longPath, int length);
 
     private static string[] NamesOf(string path) => path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
 

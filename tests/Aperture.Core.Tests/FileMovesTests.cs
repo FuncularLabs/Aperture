@@ -1266,6 +1266,61 @@ public class FileMovesTests : IDisposable
         Assert.Equal(longOne, FileMoves.AsPathCallsSpellIt(@"\\?\" + ShortPath.Of(longOne)));
     }
 
+    [Fact]
+    public void AShellPathInShortAndLongNames_KeepsALongNamesTrailingDot()
+    {
+        // Review round 24, R N-2: a folder that has no short name (made where 8.3 names are off, or "Trips." from a Mac)
+        // is spelt long beside short ones; GetFullPath read away its trailing dot before reading the short names, so
+        // "Trips." beside a Trips was spelt "Trips", and Move to went into the twin. Each name is read as it is on the disk.
+        using var dir = new TempDir();
+        var odd = dir.Combine("Trips.");
+        Directory.CreateDirectory(@"\\?\" + odd);
+        Directory.CreateDirectory(dir.Combine("Trips"));
+        try
+        {
+            var mixed = ShortPath.Of(dir.Path) + @"\Trips."; // where the volume keeps no short names, the long path itself
+
+            Assert.Equal(odd, FileMoves.AsPathCallsSpellIt(mixed));
+            Assert.Equal(odd, FileMoves.AsPathCallsSpellIt(@"\\?\" + mixed));
+        }
+        finally
+        {
+            Directory.Delete(@"\\?\" + odd);
+        }
+    }
+
+    [Theory]
+    [InlineData("Trips.")]
+    [InlineData("Trips ")]
+    public void AShellPathWithATildeInALongName_IsGivenBackAsItIs(string odd)
+    {
+        // Review round 24, D-1: a ~ in a long name ("2019~2020") isn't a short name, and a name it's in, or after it, is
+        // given back as written.
+        using var dir = new TempDir();
+        var path = dir.Combine("2019~2020", odd);
+        Directory.CreateDirectory(@"\\?\" + path);
+        Directory.CreateDirectory(dir.Combine("2019~2020", "Trips"));
+        try
+        {
+            Assert.Equal(path, FileMoves.AsPathCallsSpellIt(path));
+        }
+        finally
+        {
+            Directory.Delete(@"\\?\" + dir.Combine("2019~2020"), recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AShellPathInShortNames_ThatIsntThere_IsAsGiven()
+    {
+        // Short names are read from the disk: one that isn't there is spelt as given (without its prefix).
+        using var dir = new TempDir();
+        var gone = ShortPath.Of(dir.Path) + @"\NOSUCH~1\a.jpg";
+
+        Assert.Equal(gone, FileMoves.AsPathCallsSpellIt(gone));
+        Assert.Equal(gone, FileMoves.AsPathCallsSpellIt(@"\\?\" + gone));
+    }
+
     [Theory]
     [InlineData("the file")] // "a.jpg " beside "a.jpg"
     [InlineData("a folder above the file")] // "from2.\a.jpg" beside "from2\a.jpg"

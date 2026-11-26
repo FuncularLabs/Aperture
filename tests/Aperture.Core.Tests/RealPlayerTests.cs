@@ -138,9 +138,14 @@ public class RealPlayerTests
                 playback.Tick();
                 return player.Position < TimeSpan.FromSeconds(1) && playback.PositionSeconds < 1;
             }), "it didn't start over");
-            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(800));
+            // Played on from the start, as far as the player goes (review round 24, D-3: a fixed 800 ms wait flaked once
+            // in seven runs under load): one stuck at the start never gets there.
+            Assert.True(pump(() =>
+            {
+                playback.Tick();
+                return player.Position > TimeSpan.FromSeconds(0.4);
+            }), $"it didn't play on from the start: {player.Position}");
             Assert.True(playback.IsPlaying);
-            Assert.True(player.Position > TimeSpan.FromSeconds(0.4), $"it didn't play on from the start: {player.Position}");
             playback.Leave();
         });
     }

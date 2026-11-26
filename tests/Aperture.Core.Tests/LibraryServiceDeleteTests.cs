@@ -125,6 +125,52 @@ public class LibraryServiceDeleteTests
         Assert.Null(f.Library.GetThumbnail(upper.Item.Id, ThumbSize.Small));
     }
 
+    [CaseSensitiveFolderFact]
+    public async Task InACaseSensitiveFolder_ABusyDelete_KeepsTheOtherCasesFileShownAndCounted()
+    {
+        // Review round 24, R N-1: round 23's fix went row by row only once the library was free; while it was busy, what
+        // the delete kept out of the library's reads was the path asked for, in any case, and every row the request named:
+        // a.jpg was hidden and its folder's count one short until the retry got through (a whole index run, it may be).
+        using var f = new Fixture();
+        var folder = f.Photos.Combine("wsl");
+        Directory.CreateDirectory(folder);
+        Assert.True(CaseSensitiveFolder.TryEnable(folder));
+        TestImages.Write(Path.Combine(folder, "a.jpg"), 32, 24);
+        TestImages.Write(Path.Combine(folder, "A.jpg"), 32, 24);
+        f.Library.IndexRoot(f.Root);
+        var lower = f.Rows.Single(r => r.Item.RelPath == @"wsl\a.jpg");
+        var upper = f.Rows.Single(r => r.Item.RelPath == @"wsl\A.jpg");
+        var request = new DeleteRequest(upper.FullPath,
+            [new ItemKey(upper.Item.RootId, upper.Item.RelPath), new ItemKey(lower.Item.RootId, lower.Item.RelPath)]);
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5); // no retry within the test
+        DeleteResult result;
+        List<string> shown;
+        int counted;
+        using (var held = f.Library.Database.OpenMetadata())
+        {
+            using (var begin = held.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE;"; // another writer holds the library (an index run's write)
+                begin.ExecuteNonQuery();
+            }
+
+            result = await f.Library.DeleteFilesAsync([request], permanent: true, FileDeleter.Windows, IntPtr.Zero);
+            shown = [.. f.Rows.Where(r => r.Item.RelPath.StartsWith(@"wsl\", StringComparison.Ordinal)).Select(r => r.Item.RelPath)];
+            counted = f.Library.CountForRoot(f.Root.Id);
+
+            using var rollback = held.CreateCommand();
+            rollback.CommandText = "ROLLBACK;";
+            rollback.ExecuteNonQuery();
+        }
+
+        Assert.False(result.RowsRemoved);
+        Assert.False(File.Exists(upper.FullPath));
+        Assert.True(File.Exists(lower.FullPath));
+        Assert.Equal([@"wsl\a.jpg"], shown);
+        Assert.Equal(1, counted);
+    }
+
     [Fact]
     public async Task AFileWithTwoRows_LosesBoth()
     {

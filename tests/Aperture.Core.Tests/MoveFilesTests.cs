@@ -112,6 +112,46 @@ public class MoveFilesTests
     }
 
     [Theory]
+    [InlineData(".", false, true)]
+    [InlineData(" ", false, true)]
+    [InlineData(".", true, true)]
+    [InlineData(".", false, false)]
+    public void AFolderPicked_ThatWindowsReadsAsAnother_UnderAFolderWithATildeInItsName_TakesNothing(string end, bool below, bool twin)
+    {
+        // Review round 24, D-1 (Minor) / R N-2 [×2]: a ~ anywhere in the folder picked (a real name, "2019~2020") had
+        // Windows' whole read of the path spell it, which read "Trips." as "Trips" before the check saw it: the files went
+        // into the twin, and nothing was said (with no twin: "the folder isn't there any more"). Its short names only are
+        // read as long ones: it's said, as without the ~.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var parent = Path.Combine(Path.GetDirectoryName(f.Trips)!, "2019~2020");
+            var plain = Path.Combine(parent, "Trips");
+            var odd = plain + end;
+            var picked = below ? Path.Combine(odd, "sub") : odd;
+            Directory.CreateDirectory(@"\\?\" + picked);
+            if (twin)
+                Directory.CreateDirectory(below ? Path.Combine(plain, "sub") : plain);
+            try
+            {
+                f.MoveTo(picked, "a.jpg");
+
+                Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+                if (twin)
+                    Assert.Empty(Directory.EnumerateFiles(plain, "*", SearchOption.AllDirectories));
+                Assert.Empty(f.Questions);
+                var summary = Assert.Single(f.Summaries);
+                Assert.Contains($"“Trips{end}”", summary);
+                Assert.Contains("Nothing was moved", summary);
+            }
+            finally
+            {
+                Directory.Delete(@"\\?\" + parent, recursive: true);
+            }
+        });
+    }
+
+    [Theory]
     [InlineData(".", false)]
     [InlineData(" ", false)]
     [InlineData(".", true)] // the folder picked is "Trips.\sub", read as "Trips\sub" (round 18, D-2)

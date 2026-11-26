@@ -541,8 +541,8 @@ public sealed class LibraryService : IDisposable
     /// <summary>
     /// Deletes the files (to the Recycle Bin unless <paramref name="permanent"/>) through <paramref name="shell"/>, on a pool
     /// thread, tracked as a move is: a switch or exit waits for it, and its token (or the shutdown) stops it before the next
-    /// file. Then each deleted file's rows (every one the request names) and their thumbnails go, each only if it's still
-    /// where it was read and the file is still gone. A library busy past <see cref="DeleteBusyTimeout"/>
+    /// file. Then each deleted file's rows (of those the request names) and their thumbnails go, each only if it's still
+    /// where it was read and its own file (its folder's path and its own) is still gone. A library busy past <see cref="DeleteBusyTimeout"/>
     /// (<see cref="DeleteResult.RowsRemoved"/> false) keeps the rows a while: <see cref="GetContents"/> leaves them out, and
     /// the library tries again every <see cref="DeleteRetryDelay"/> until they've gone (or the file is back on disk, its row
     /// its own again), then says so (<see cref="DeletedRowsSettled"/>). One outcome per file, in order.
@@ -559,7 +559,7 @@ public sealed class LibraryService : IDisposable
                 try
                 {
                     var done = FileDeleter.Delete([.. files.Select(f => f.Path)], permanent, shell, owner, linked.Token, ReadAttributes);
-                    var deleted = files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).ToList();
+                    var deleted = WithTheirOwnFilesGone(files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).ToList());
                     var removed = deleted.Count == 0 || RemoveRows(deleted);
                     if (!removed)
                         KeepRemoving(deleted); // the library was busy: kept out, and the rows go once it's free
@@ -588,15 +588,16 @@ public sealed class LibraryService : IDisposable
     /// <summary>Test seam: runs before each try at the deleted files' rows (given them), before the library is waited for.</summary>
     internal Action<IReadOnlyList<DeleteRequest>>? BeforeRemovingRows { get; set; }
 
-    // Deleted files whose rows the library couldn't drop yet (busy): left out of what GetContents reads (review round 2,
-    // D-1 / R-1), until the retry settles them.
+    // Deleted files' rows the library couldn't drop yet (busy): left out of what GetContents reads (review round 2, D-1 /
+    // R-1), until the retry settles them. Each row by itself (its folder and its path in it), not by the path asked for in
+    // any case: in a case-sensitive folder that hid a.jpg with A.jpg (review round 24, R N-1).
     private readonly object _keptOutLock = new();
-    private readonly Dictionary<string, DeleteRequest> _keptOut = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<ItemKey> _keptOut = [];
 
     private List<LibraryRow> WithoutKeptOut(List<LibraryRow> rows)
     {
         lock (_keptOutLock)
-            return _keptOut.Count == 0 ? rows : [.. rows.Where(r => !_keptOut.ContainsKey(r.FullPath))];
+            return _keptOut.Count == 0 ? rows : [.. rows.Where(r => !_keptOut.Contains(new ItemKey(r.Item.RootId, r.Item.RelPath)))];
     }
 
     // How many of a folder's rows a busy delete keeps out (still in the table): its count leaves them out too (review round 3,
@@ -605,7 +606,7 @@ public sealed class LibraryService : IDisposable
     {
         List<ItemKey> rows;
         lock (_keptOutLock)
-            rows = [.. _keptOut.Values.SelectMany(f => f.Rows).Where(r => r.RootId == rootId)];
+            rows = [.. _keptOut.Where(r => r.RootId == rootId)];
         if (rows.Count == 0)
             return 0;
         using var conn = _db.OpenMetadata();
@@ -627,8 +628,8 @@ public sealed class LibraryService : IDisposable
     private void KeepRemoving(IReadOnlyList<DeleteRequest> deleted)
     {
         lock (_keptOutLock)
-            foreach (var file in deleted)
-                _keptOut[file.Path] = file;
+            foreach (var row in deleted.SelectMany(f => f.Rows))
+                _keptOut.Add(row);
         lock (_indexLock)
         {
             if (_shuttingDown)
@@ -644,8 +645,8 @@ public sealed class LibraryService : IDisposable
                         if (!RemoveRows(deleted))
                             continue;
                         lock (_keptOutLock)
-                            foreach (var file in deleted)
-                                _keptOut.Remove(file.Path);
+                            foreach (var row in deleted.SelectMany(f => f.Rows))
+                                _keptOut.Remove(row);
                         DeletedRowsSettled?.Invoke(this, [.. deleted.SelectMany(f => f.Rows).Select(r => r.RootId).Distinct()]);
                         return;
                     }
@@ -664,6 +665,26 @@ public sealed class LibraryService : IDisposable
         }
     }
 
+    // The deleted files, each with only the rows whose own file is gone: those are kept out and removed (review rounds 23–24,
+    // D-1 / R N-1). RemoveRows looks again once the library is held.
+    private List<DeleteRequest> WithTheirOwnFilesGone(IReadOnlyList<DeleteRequest> deleted)
+    {
+        if (deleted.Count == 0)
+            return [];
+        var rootPaths = RootPaths();
+        var look = new Indexing.Indexer.Absence { ReadAttributes = ReadAttributes ?? File.GetAttributes };
+        return [.. deleted.Select(f => f with
+        {
+            Rows = [.. f.Rows.Where(row => look.At(OwnPath(rootPaths, row, f)) == Indexing.Indexer.Absence.Look.Gone)],
+        })];
+    }
+
+    private Dictionary<long, string> RootPaths() => _roots.GetAll().ToDictionary(r => r.Id, r => r.Path);
+
+    // A row's own file: its folder's path and its own (the path asked for, for a row whose folder has left the library).
+    private static string OwnPath(Dictionary<long, string> rootPaths, ItemKey row, DeleteRequest file) =>
+        rootPaths.TryGetValue(row.RootId, out var rootPath) ? Path.Combine(rootPath, row.RelPath) : file.Path;
+
     // The deleted files' rows, each only where it was read and only while its own file is still gone (read once the library
     // is held: a file restored as the library was waited for keeps its row; one whose drive or share is away now keeps it
     // too), and their thumbnails; false when the library stayed busy (the caller tries again later, or the folder's next run
@@ -673,7 +694,7 @@ public sealed class LibraryService : IDisposable
     {
         BeforeRemovingRows?.Invoke(deleted);
         var ids = new List<long>();
-        var rootPaths = _roots.GetAll().ToDictionary(r => r.Id, r => r.Path);
+        var rootPaths = RootPaths();
         try
         {
             using var conn = _db.OpenMetadata();
@@ -692,8 +713,7 @@ public sealed class LibraryService : IDisposable
             {
                 foreach (var row in file.Rows)
                 {
-                    var at = rootPaths.TryGetValue(row.RootId, out var rootPath) ? Path.Combine(rootPath, row.RelPath) : file.Path;
-                    if (look.At(at) != Indexing.Indexer.Absence.Look.Gone)
+                    if (look.At(OwnPath(rootPaths, row, file)) != Indexing.Indexer.Absence.Look.Gone)
                         continue;
                     root.Value = row.RootId;
                     rel.Value = row.RelPath;

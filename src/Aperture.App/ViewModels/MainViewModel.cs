@@ -1657,6 +1657,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     internal Func<string, string?> ReadAsAnother { get; set; } = FileMoves.FolderNameReadAsAnother;
 
+    /// <summary>
+    /// A folder picked, spelt as Windows' path calls spell it (<see cref="FileMoves.AsPathCallsSpellIt"/>; review round 23,
+    /// R-1); a seam. It reads the disk for a short name, so it's made for a folder picked only, never for a recent one on
+    /// the UI thread (review round 24, R N-3).
+    /// </summary>
+    internal Func<string, string> SpellAsPathCalls { get; set; } = FileMoves.AsPathCallsSpellIt;
+
     /// <summary>Asks whether to go on with a move out of what this library indexes. Settable for tests.</summary>
     internal Func<string, bool> ConfirmMove { get; set; } = ConfirmWithDialog;
 
@@ -1781,7 +1788,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // The picker is the shell: in Aperture.exe, which isn't long-path aware, it gives a folder of 260 characters or more
         // with \\?\ or in short names, taken here as Windows' path calls spell it (review round 23, R-1).
         if (recent is null)
-            picked = FileMoves.AsPathCallsSpellIt(picked);
+            picked = SpellAsPathCalls(picked);
         if (recent is null && ReadAsAnother(picked) is { } odd)
         {
             // Windows' path rules read "Trips." as "Trips": checked before the folder is read here, which reads it that
