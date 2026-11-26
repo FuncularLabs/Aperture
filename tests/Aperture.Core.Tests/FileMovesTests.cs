@@ -155,28 +155,7 @@ public class FileMovesTests : IDisposable
     // R F-1): what it says of itself, and the move's outcome.
     private static (string Aware, string Outcome) MoveInAProbe(string data, string file, string folder, bool copy)
     {
-        var exe = AppContext.BaseDirectory.Replace(@"\Aperture.Core.Tests\bin\", @"\Aperture.MoveProbe\bin\")
-            + "Aperture.MoveProbe.exe";
-        Assert.True(File.Exists(exe), $"the probe isn't built: {exe}");
-        var start = new ProcessStartInfo(exe)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
-        foreach (var argument in new[] { data, file, folder, copy ? "copy" : "rename" })
-            start.ArgumentList.Add(argument);
-        using var process = Process.Start(start)!;
-        var errors = process.StandardError.ReadToEndAsync();
-        var output = process.StandardOutput.ReadToEndAsync(); // read aside, so a hung probe is timed out, then killed
-        if (!process.WaitForExit(60_000))
-        {
-            process.Kill(entireProcessTree: true);
-            Assert.Fail("the probe didn't finish in 60 s");
-        }
-        Assert.True(process.ExitCode == 0, $"the probe failed ({process.ExitCode}): {errors.Result}");
-        var lines = output.Result.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var lines = Probe.Run(data, file, folder, copy ? "copy" : "rename");
         Assert.Equal(2, lines.Length);
         return (lines[0], lines[1]);
     }
@@ -1253,18 +1232,39 @@ public class FileMovesTests : IDisposable
         using var dir = new TempDir();
         var longOne = dir.Combine("A folder with a long name");
         Directory.CreateDirectory(longOne);
-        var buffer = new System.Text.StringBuilder(1024);
-        var length = GetShortPathName(longOne, buffer, buffer.Capacity);
-        var shortOne = length > 0 ? buffer.ToString() : longOne;
+        var shortOne = ShortPath.Of(longOne);
 
         // The whole path (round 20, R F-5): a folder above may have a short name where a new one gets none.
         Assert.Equal(!string.Equals(shortOne, longOne, StringComparison.OrdinalIgnoreCase), FileMoves.IsReadAsAnotherName(shortOne));
         Assert.False(FileMoves.IsReadAsAnotherName(longOne));
     }
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW",
-        CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
-    private static extern int GetShortPathName(string longPath, System.Text.StringBuilder shortPath, int length);
+    [Theory]
+    [InlineData(@"\\?\C:\Photos\Trips", @"C:\Photos\Trips")] // the shell's spelling of a path of 260 or more, where there are no short names
+    [InlineData(@"\\?\UNC\nas\photos\Trips", @"\\nas\photos\Trips")]
+    [InlineData(@"C:\Photos\Trips", @"C:\Photos\Trips")]
+    [InlineData(@"\\nas\photos\Trips", @"\\nas\photos\Trips")]
+    [InlineData(@"C:\Photos\Trips.", @"C:\Photos\Trips.")] // spelt as given: what Windows' path calls read it as is asked after
+    [InlineData(@"\\?\C:\Photos\Trips.", @"C:\Photos\Trips.")]
+    [InlineData(@"\\?\GLOBALROOT\Device\x", @"\\?\GLOBALROOT\Device\x")] // no drive's or share's path to spell: as given
+    public void AShellPath_IsSpeltAsWindowsPathCallsSpellIt(string shell, string spelt)
+    {
+        // Review round 23, R-1: in a process that isn't long-path aware (Aperture.exe), the shell spells a path of 260
+        // characters or more with \\?\, or in short names (below).
+        Assert.Equal(spelt, FileMoves.AsPathCallsSpellIt(shell));
+    }
+
+    [Fact]
+    public void AShellPathInShortNames_IsSpeltInItsLongOnes()
+    {
+        using var dir = new TempDir();
+        var longOne = dir.Combine("A folder with a long name", "Another long one.jpg");
+        Directory.CreateDirectory(Path.GetDirectoryName(longOne)!);
+        File.WriteAllText(longOne, "x");
+
+        Assert.Equal(longOne, FileMoves.AsPathCallsSpellIt(ShortPath.Of(longOne)));
+        Assert.Equal(longOne, FileMoves.AsPathCallsSpellIt(@"\\?\" + ShortPath.Of(longOne)));
+    }
 
     [Theory]
     [InlineData("the file")] // "a.jpg " beside "a.jpg"

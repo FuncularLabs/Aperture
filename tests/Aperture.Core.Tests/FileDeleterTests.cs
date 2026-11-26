@@ -290,6 +290,23 @@ public class FileDeleterTests
         }
     }
 
+    [Theory]
+    [InlineData(@"D:\Trips \a.jpg", true)] // review round 23, D-2: the first folder below a drive's root
+    [InlineData(@"\\nas\photos\Trips \a.jpg", true)] // and a share's (round 22's NAS)
+    [InlineData(@"D:\Photos\Trips..\a.jpg", true)]
+    [InlineData(@"D:\Photos\Trips.\a.jpg", true)]
+    [InlineData(@"\\nas.\photos\a.jpg", false)] // a share's server and share aren't read so
+    [InlineData(@"\\nas\photos.\a.jpg", false)]
+    [InlineData(@"\\nas\photos \a.jpg", false)]
+    [InlineData(@"D:\Trips\a.jpg", false)]
+    [InlineData(@"D:\a.jpg", false)]
+    [InlineData(@"D:\a.jpg ", false)] // the file's own name is the path calls' rule (X6), not this one
+    [InlineData(@"D:\", false)]
+    public void AFolderAboveTheFileWindowsDeleteReadsAsAnother_IsFoundByItsName(string path, bool another)
+    {
+        Assert.Equal(another, FileDeleter.HasAFolderWindowsDeleteReadsAsAnother(path));
+    }
+
     [Fact]
     public void AnItemWindowsDeleteReadsAsAnother_IsntGivenToIt()
     {
@@ -326,6 +343,38 @@ public class FileDeleterTests
         {
             Directory.Delete(oddFolder, recursive: true);
         }
+    }
+
+    [Fact]
+    public void APathOf260OrMore_IsDeleted_ByAProcessThatIsntLongPathAware()
+    {
+        // Review round 23, R-1 (Minor): this test host is long-path aware and Aperture.exe isn't. There, the shell spells a
+        // path of 260 characters or more in short (8.3) names, or with \\?\ where there are none, and round 22's check,
+        // comparing spellings, refused every one as read as another file's. The delete runs for good, in a probe that isn't
+        // long-path aware (tests/Aperture.MoveProbe).
+        using var dir = new TempDir();
+        var named = dir.Combine(new string('g', 120), new string('h', 120)); // long names: short ones where the volume keeps them
+        var plain = dir.Combine(string.Join('\\', Enumerable.Repeat("pppppppp", 30))); // 8.3 names already: no short ones
+        Directory.CreateDirectory(named);
+        Directory.CreateDirectory(plain);
+        var a = Path.Combine(named, "a.jpg");
+        var b = Path.Combine(plain, "b.jpg");
+        var edge = dir.Path; // a file of exactly 260 characters, where the shell's spelling first differs
+        while (edge.Length + 15 <= 260)
+            edge = Path.Combine(edge, "qqqqqqqq");
+        Directory.CreateDirectory(edge);
+        var at = Path.Combine(edge, new string('c', 260 - edge.Length - 5) + ".jpg");
+        foreach (var file in new[] { a, b, at })
+            File.WriteAllText(file, "x");
+        Assert.True(a.Length > 260 && b.Length > 260);
+        Assert.Equal(260, at.Length);
+
+        var lines = Probe.Run("delete", a, b, at);
+
+        Assert.Equal(["not long-path aware", nameof(DeleteOutcome.Deleted), nameof(DeleteOutcome.Deleted), nameof(DeleteOutcome.Deleted)], lines);
+        Assert.False(File.Exists(a));
+        Assert.False(File.Exists(b));
+        Assert.False(File.Exists(at));
     }
 
     [Fact]

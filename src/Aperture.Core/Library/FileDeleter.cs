@@ -198,7 +198,7 @@ public static class FileDeleter
     // path calls read it as written, but Windows' delete reads it as the shell does, which drops them: it took "Trips"
     // where there's one, and deleted that file; where there isn't, the look before it read the file as gone, counted
     // deleted and still there (review round 22, R-1). The names of a share's root aren't read so.
-    private static bool HasAFolderWindowsDeleteReadsAsAnother(string path)
+    internal static bool HasAFolderWindowsDeleteReadsAsAnother(string path)
     {
         var names = path[(Path.GetPathRoot(path)?.Length ?? 0)..].Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
         for (var i = 0; i < names.Length - 1; i++)

@@ -88,9 +88,12 @@ public sealed class ShellFileOperation : IShellDelete
     // Whether the item Windows made of a path is the file at that path. Windows' delete reads a path as the shell does,
     // not as Windows' path calls do: "Trips \a.jpg" (a NAS folder made on a Mac) is read as "Trips\a.jpg" where there's a
     // Trips, another file, which it deleted (0.9.3 review round 22, R-1). An item whose path isn't the one given, or that
-    // has none to give (none known: a path that parses has one), isn't given to it; the rest still go.
+    // has none to give (none known: a path that parses has one), isn't given to it; the rest still go. The item's path is
+    // read as Windows' path calls spell it: in Aperture.exe, which isn't long-path aware, the shell spells one of 260
+    // characters or more with \\?\ or in short names, and every such file was refused (review round 23, R-1).
     private static bool IsTheFileAt(IShellItem item, string path) =>
-        item.GetDisplayName(FileSystemPath, out var taken) >= 0 && string.Equals(taken, path, StringComparison.OrdinalIgnoreCase);
+        item.GetDisplayName(FileSystemPath, out var taken) >= 0 && taken is not null
+        && string.Equals(FileMoves.AsPathCallsSpellIt(taken), path, StringComparison.OrdinalIgnoreCase);
 
     // One file's sink: what Windows said of it, and the stop before it once the token is cancelled. Its other callbacks
     // say "go on" (S_OK): anything else would cancel the operation.

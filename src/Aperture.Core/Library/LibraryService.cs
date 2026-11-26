@@ -664,14 +664,16 @@ public sealed class LibraryService : IDisposable
         }
     }
 
-    // The deleted files' rows, each only where it was read and only while the file is still gone (read once the library is
-    // held: a file restored as the library was waited for keeps its row; one whose drive or share is away now keeps it
+    // The deleted files' rows, each only where it was read and only while its own file is still gone (read once the library
+    // is held: a file restored as the library was waited for keeps its row; one whose drive or share is away now keeps it
     // too), and their thumbnails; false when the library stayed busy (the caller tries again later, or the folder's next run
-    // removes them).
+    // removes them). A row's own file: its folder's path and its own, not the path asked for: in a case-sensitive folder
+    // (WSL makes them) a.jpg and A.jpg are two files, which the window asks for together (review round 23, D-1).
     private bool RemoveRows(IReadOnlyList<DeleteRequest> deleted)
     {
         BeforeRemovingRows?.Invoke(deleted);
         var ids = new List<long>();
+        var rootPaths = _roots.GetAll().ToDictionary(r => r.Id, r => r.Path);
         try
         {
             using var conn = _db.OpenMetadata();
@@ -686,10 +688,13 @@ public sealed class LibraryService : IDisposable
             var root = cmd.Parameters.Add("@root", Microsoft.Data.Sqlite.SqliteType.Integer);
             var rel = cmd.Parameters.Add("@rel", Microsoft.Data.Sqlite.SqliteType.Text);
             var look = new Indexing.Indexer.Absence { ReadAttributes = ReadAttributes ?? File.GetAttributes }; // gone, not merely away
-            foreach (var file in deleted.Where(f => look.At(f.Path) == Indexing.Indexer.Absence.Look.Gone))
+            foreach (var file in deleted)
             {
                 foreach (var row in file.Rows)
                 {
+                    var at = rootPaths.TryGetValue(row.RootId, out var rootPath) ? Path.Combine(rootPath, row.RelPath) : file.Path;
+                    if (look.At(at) != Indexing.Indexer.Absence.Look.Gone)
+                        continue;
                     root.Value = row.RootId;
                     rel.Value = row.RelPath;
                     using var reader = cmd.ExecuteReader();

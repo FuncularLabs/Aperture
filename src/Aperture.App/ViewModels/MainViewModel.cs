@@ -1778,6 +1778,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var picked = recent ?? PickMoveDestination(FolderShown());
         if (string.IsNullOrWhiteSpace(picked) || _closing)
             return;
+        // The picker is the shell: in Aperture.exe, which isn't long-path aware, it gives a folder of 260 characters or more
+        // with \\?\ or in short names, taken here as Windows' path calls spell it (review round 23, R-1).
+        if (recent is null)
+            picked = FileMoves.AsPathCallsSpellIt(picked);
         if (recent is null && ReadAsAnother(picked) is { } odd)
         {
             // Windows' path rules read "Trips." as "Trips": checked before the folder is read here, which reads it that
@@ -1932,7 +1936,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         DeleteOutcome.Kept => "kept: you chose to keep it at Windows' warning",
         DeleteOutcome.TooLong => "its path is too long",
         DeleteOutcome.Stopped => "not reached: Aperture stopped the delete",
-        DeleteOutcome.NameReadAsAnother => "Windows reads its name as another file's, so it wasn't touched",
+        DeleteOutcome.NameReadAsAnother => "Windows reads its path as another file's, so it wasn't touched",
         DeleteOutcome.Unreachable => "couldn't be reached: its drive or share may be away",
         _ => "couldn't be deleted",
     };

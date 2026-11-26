@@ -993,7 +993,7 @@ public class DeleteFilesTests
     [InlineData(DeleteOutcome.Kept, "kept: you chose to keep it at Windows' warning")]
     [InlineData(DeleteOutcome.TooLong, "its path is too long")]
     [InlineData(DeleteOutcome.Stopped, "not reached: Aperture stopped the delete")]
-    [InlineData(DeleteOutcome.NameReadAsAnother, "Windows reads its name as another file's, so it wasn't touched")]
+    [InlineData(DeleteOutcome.NameReadAsAnother, "Windows reads its path as another file's, so it wasn't touched")]
     [InlineData(DeleteOutcome.NotDeleted, "couldn't be deleted")]
     public void EachReason_IsSaid(DeleteOutcome outcome, string reason)
     {

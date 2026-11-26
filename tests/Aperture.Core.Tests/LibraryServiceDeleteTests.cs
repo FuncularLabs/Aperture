@@ -94,18 +94,53 @@ public class LibraryServiceDeleteTests
         Assert.NotNull(f.Library.GetThumbnail(ids["c.jpg"], ThumbSize.Small));
     }
 
+    [CaseSensitiveFolderFact]
+    public async Task InACaseSensitiveFolder_TheOtherCasesFile_KeepsItsRowAndThumbnail()
+    {
+        // Review round 23, D-1: in a case-sensitive folder (WSL makes them) a.jpg and A.jpg are two files, a row each. The
+        // window asks for every row it shows under the path, in any case (one file shown under two spellings of its path
+        // is one file: review round 13); deleting A.jpg took a.jpg's row and thumbnail too, a.jpg still there (the next
+        // run gave it a new row; in a paused folder, none). Each row goes only where its own file is gone.
+        using var f = new Fixture();
+        var folder = f.Photos.Combine("wsl");
+        Directory.CreateDirectory(folder);
+        Assert.True(CaseSensitiveFolder.TryEnable(folder));
+        TestImages.Write(Path.Combine(folder, "a.jpg"), 32, 24);
+        TestImages.Write(Path.Combine(folder, "A.jpg"), 32, 24);
+        f.Library.IndexRoot(f.Root);
+        var lower = f.Rows.Single(r => r.Item.RelPath == @"wsl\a.jpg");
+        var upper = f.Rows.Single(r => r.Item.RelPath == @"wsl\A.jpg");
+        foreach (var row in new[] { lower, upper })
+            Assert.NotNull(f.Library.GetOrCreateThumbnail(row.Item.Id, row.FullPath, ThumbSize.Small, row.Item.MTimeUtc.Ticks, isVideo: false));
+        var request = new DeleteRequest(upper.FullPath,
+            [new ItemKey(upper.Item.RootId, upper.Item.RelPath), new ItemKey(lower.Item.RootId, lower.Item.RelPath)]);
+
+        var result = await f.Library.DeleteFilesAsync([request], permanent: true, FileDeleter.Windows, IntPtr.Zero);
+
+        Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome);
+        Assert.False(File.Exists(upper.FullPath));
+        Assert.True(File.Exists(lower.FullPath));
+        Assert.Equal([lower.Item.Id], f.Rows.Where(r => r.Item.RelPath.StartsWith(@"wsl\", StringComparison.Ordinal)).Select(r => r.Item.Id));
+        Assert.NotNull(f.Library.GetThumbnail(lower.Item.Id, ThumbSize.Small));
+        Assert.Null(f.Library.GetThumbnail(upper.Item.Id, ThumbSize.Small));
+    }
+
     [Fact]
     public async Task AFileWithTwoRows_LosesBoth()
     {
         // Two folders of the library holding one file (one inside the other): it's deleted once, and both its rows go.
         using var f = new Fixture(Path.Combine("Trips", "t.jpg"), "a.jpg");
         f.Library.IndexRoot(f.Library.AddRoot(f.Photos.Combine("Trips"), "Trips"));
-        var request = f.Request("t.jpg");
+        // The file where it is (review round 23: the request named Photos\t.jpg, which isn't there, so nothing was deleted
+        // and the rows went by the path asked for; each row goes now by its own).
+        var t = f.Photos.Combine("Trips", "t.jpg");
+        var request = new DeleteRequest(t, f.Request("t.jpg").Rows);
         Assert.Equal(2, request.Rows.Count);
 
         var result = await f.Library.DeleteFilesAsync([request], permanent: true, new FakeShell(), IntPtr.Zero);
 
         Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome);
+        Assert.False(File.Exists(t));
         Assert.False(DbRows.Has(f.Library, "t.jpg"));
         Assert.Contains(f.Rows, r => r.Item.FileName == "a.jpg");
     }

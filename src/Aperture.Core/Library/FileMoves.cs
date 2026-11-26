@@ -321,6 +321,26 @@ public sealed class FileMoves(ApertureDatabase database)
         }
     }
 
+    /// <summary>
+    /// A path as the shell gives it (the folder picker, Windows' delete), spelt as Windows' path calls spell it (0.9.3
+    /// review round 23, R-1): in a process that isn't long-path aware, as Aperture.exe isn't, the shell spells a path of 260
+    /// characters or more with \\?\ (a share's with \\?\UNC\), or in short (8.3) names where the volume keeps them. The
+    /// prefix is taken off a drive's or a share's path, and short names are read as their long ones (from the disk: a ~ in
+    /// it). Nothing else is changed: what Windows' path calls read the path as is asked after (a name such as "Trips.").
+    /// </summary>
+    public static string AsPathCallsSpellIt(string shellPath)
+    {
+        var path = shellPath;
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            path = @"\\" + path[8..];
+        else if (path.Length >= 7 && path.StartsWith(@"\\?\", StringComparison.Ordinal) && char.IsAsciiLetter(path[4])
+                 && path[5] == ':' && path[6] == '\\')
+            path = path[4..];
+        // GetFullPath reads short names as their long ones after the rest of its read, so a long name is given back as it
+        // is on the disk ("Trips." too). A path the shell gives is one Windows takes.
+        return path.Contains('~') ? Path.GetFullPath(path) : path;
+    }
+
     private static string[] NamesOf(string path) => path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
 
     // A path in the spelling it was given, where GetFullPath's differs from it only in case: the tags are kept under the

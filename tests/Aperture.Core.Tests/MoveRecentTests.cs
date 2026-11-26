@@ -295,6 +295,27 @@ public class MoveRecentTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFolderPickedInTheShellsSpellingOfALongPath_IsMovedInto_AndRememberedInItsOwn(bool shortNames)
+    {
+        // Review round 23, R-1: the folder picker is the shell, and in Aperture.exe (not long-path aware) it gives a folder
+        // of 260 characters or more in short (8.3) names, or with \\?\: Windows' path calls read the short names as long
+        // ones, and the check said "Windows doesn't read the name … as it's written"; the \\?\ form was remembered as it
+        // was, and dropped at the next launch. It's taken as Windows' path calls spell it.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var given = shortNames ? ShortPath.Of(f.Trips) : @"\\?\" + f.Trips;
+
+            f.PickAndMove(given, "a.jpg");
+
+            Assert.True(File.Exists(Path.Combine(f.Trips, "a.jpg")), string.Join(" | ", f.Summaries));
+            Assert.Equal([f.Trips], f.History);
+        });
+    }
+
     [Fact]
     public void AFolderPickedThroughADevicesName_IsSaid_AndNotRemembered()
     {
