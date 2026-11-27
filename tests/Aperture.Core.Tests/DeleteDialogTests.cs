@@ -36,6 +36,7 @@ public class DeleteDialogTests
             Assert.Equal("Move 3 files to the Recycle Bin?", Named<TextBlock>(dialog, "QuestionText").Text);
             Assert.Equal(question.Detail, Named<TextBlock>(dialog, "DetailText").Text); // shown (review round 20, R N-3)
             Assert.Equal(Visibility.Visible, Named<CheckBox>(dialog, "NeverAskCheck").Visibility);
+            Assert.Equal(Visibility.Visible, Named<TextBlock>(dialog, "NeverAskNote").Visibility); // with the box (round 38, D N-4)
             Assert.Equal("Never ask again", Named<CheckBox>(dialog, "NeverAskCheck").Content);
             Assert.False(Named<CheckBox>(dialog, "NeverAskCheck").IsChecked);
             Assert.True(Named<Button>(dialog, "DeleteButton").IsDefault);
@@ -57,6 +58,7 @@ public class DeleteDialogTests
             Assert.Equal("Permanently delete “beach.jpg”? This can't be undone.", Named<TextBlock>(dialog, "QuestionText").Text);
             Assert.Equal(question.Detail, Named<TextBlock>(dialog, "DetailText").Text);
             Assert.Equal(Visibility.Collapsed, Named<CheckBox>(dialog, "NeverAskCheck").Visibility);
+            Assert.Equal(Visibility.Collapsed, Named<TextBlock>(dialog, "NeverAskNote").Visibility); // X3: nothing to turn back on
             Assert.False(Named<Button>(dialog, "DeleteButton").IsDefault);
             Assert.True(Named<Button>(dialog, "CancelButton").IsDefault);
             Assert.Equal("Delete permanently", Named<Button>(dialog, "DeleteButton").Content);

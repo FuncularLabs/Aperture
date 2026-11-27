@@ -20,6 +20,24 @@ public class AppPrefsStoreTests
         return new AppPrefsStore(path).Current;
     }
 
+    [ShortNamesFact]
+    public void TheLoad_KeepsAFolderInShortNamesAsWritten_NeverReadingTheDisk()
+    {
+        // Review round 38, D N-2 (R5: "the load reads it all as text, never on disk (it runs as the window opens)"; lens D's
+        // probe): Windows' read of a path with a ~ in it reads the disk, and a share's server for one on a share (42 s with
+        // the NAS away: review round 18, R F-1). A folder that's there, written in its short names: kept as written, not as
+        // the disk names it.
+        using var dir = new TempDir();
+        var longOne = Path.Combine(Path.GetFullPath(dir.Path), "A long folder name 2019", "Trips of the year");
+        Directory.CreateDirectory(longOne);
+        var shortOne = ShortPath.Of(longOne);
+        Assert.Contains('~', shortOne);
+
+        var read = Load(System.Text.Json.JsonSerializer.Serialize(new { moveDestinations = new[] { new { path = shortOne, uses = 1, lastUsed = T } } }));
+
+        Assert.Equal([shortOne], read.MoveDestinations.Select(d => d.Path));
+    }
+
     [Fact]
     public void EverySpellingTheLoadKeeps_OfAFolderThatsThere_IsFoundThere()
     {

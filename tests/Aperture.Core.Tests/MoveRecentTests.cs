@@ -655,13 +655,52 @@ public class MoveRecentTests
         });
     }
 
+    [ShortNamesFact]
+    public void TheMenu_ListsARecentFolderInShortNamesAsWritten_NeverReadingTheDisk()
+    {
+        // Review round 38, D N-2 (R6: "the menu doesn't touch the disk to list the folders"; lens D's probe): a recent folder
+        // in its short names, listed as written. Read through Windows' path calls, its ~ would read the disk at every
+        // right-click (a share away: 42 s, review round 18, R F-2).
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var photos = new TempDir();
+            TestImages.Write(photos.Combine("Photos", "a.jpg"), 32, 24);
+            var longOne = Path.Combine(Path.GetFullPath(photos.Path), "A long folder name 2019");
+            Directory.CreateDirectory(longOne);
+            var shortOne = ShortPath.Of(longOne);
+            Assert.Contains('~', Path.GetFileName(shortOne));
+            var library = new LibraryService(data.Path);
+            library.IndexRoot(library.AddRoot(photos.Combine("Photos"), "Photos"));
+            var store = AppPrefsStore.InMemory();
+            store.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, shortOne, DateTime.UtcNow.Ticks) });
+            var vm = new MainViewModel(library, new ThumbnailService(library)) { Prefs = store };
+            try
+            {
+                List<TileVm> Tiles() => vm.ItemsView?.Cast<object>().OfType<TileVm>().ToList() ?? [];
+                Assert.True(Sta.PumpUntil(() => vm.LoadedItemCount is not null && !vm.IsLoadingView && Tiles().Count > 0, Wait));
+
+                var choice = Assert.Single(vm.MoveChoices(Tiles().First()));
+
+                Assert.Equal((shortOne, Path.GetFileName(shortOne)), (choice.Path, choice.Label));
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+
     [Fact]
     public void TheLookAfterAMoveThatFoundTheFolderGone_IsOffTheUiThread()
     {
         // Review round 37, D N-2 (R4, revisions 8–9: "any file that found it gone has it looked at, off the UI thread"; lens
         // D's probe): a folder on a share that drops partway through a move; its look after the move, on the UI thread,
-        // would hang the window until Windows gives up. The look before any question is pinned too
-        // (`ARecentFoldersNameCheck_IsOffTheUiThread`); this is the one after.
+        // would hang the window until Windows gives up. This pins both of a recent folder's looks, the one before any
+        // question and the one after the move (review round 38, R N-1: the look before alone on the UI thread is caught
+        // here only); `ARecentFoldersNameCheck_IsOffTheUiThread` pins the name check the first look shares its Task.Run with.
         Sta.Run(() =>
         {
             using var f = new Fixture();

@@ -496,6 +496,45 @@ public class DeleteFilesTests
     }
 
     [Fact]
+    public void WhenTheLibrarySaysTheRowsHaveSettled_OnAPoolThread_TheyreReadAgainOnTheUiThread()
+    {
+        // Review round 38, D N-1 (X5; lens D's probe): the library says so on a pool thread (a later try, the view idle); the
+        // window reads the folders' rows and counts again on the UI thread, whose objects they are. The test above calls the
+        // handler on the UI thread, so it passed with the hop gone too (lens D's OWN-6: the window then ends on the
+        // InvalidOperationException).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var ui = Dispatcher.CurrentDispatcher;
+            var root = f.Vm.Roots.Single();
+            var before = root.Count;
+            var offUi = 0;
+            root.PropertyChanged += (_, _) =>
+            {
+                if (!ui.CheckAccess())
+                    Interlocked.Increment(ref offUi);
+            };
+            f.Vm.FolderTree.CollectionChanged += (_, _) =>
+            {
+                if (!ui.CheckAccess())
+                    Interlocked.Increment(ref offUi);
+            };
+            using (var conn = f.Library.Database.OpenMetadata())
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM items WHERE file_name = 't.jpg';"; // as the retry does, unseen by the view
+                cmd.ExecuteNonQuery();
+            }
+
+            Task.Run(() => f.Vm.DeletedRowsSettledForTests([root.Id])).Wait(); // as the library raises it
+
+            Assert.True(Sta.PumpUntil(() => root.Count == before - 1, Wait), $"the folder counts {root.Count}");
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300)); // and what follows it
+            Assert.Equal(0, Volatile.Read(ref offUi));
+        });
+    }
+
+    [Fact]
     public void TheDeleted_LeaveTheGrid_BeforeTheLibraryIsReadAgain()
     {
         // Review round 3, D nit 5: since every delete reads the library again, that read would drop the tiles too; but a slow

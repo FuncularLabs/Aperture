@@ -19,3 +19,34 @@ public static class ShortPath
     [DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetShortPathName(string longPath, System.Text.StringBuilder shortPath, int length);
 }
+
+/// <summary>
+/// Runs only where the temp folder's volume gives new folders short (8.3) names: a test that writes a path in them (review
+/// round 38, D N-2). Elsewhere it's skipped, and says why.
+/// </summary>
+public sealed class ShortNamesFactAttribute : FactAttribute
+{
+    private static readonly Lazy<bool> Kept = new(() =>
+    {
+        var mine = Path.Combine(Path.GetTempPath(), "aperture-tests", "short-names-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var longOne = Directory.CreateDirectory(Path.Combine(mine, "A folder with a long name")).FullName;
+            return Path.GetFileName(ShortPath.Of(longOne)).Contains('~');
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        finally
+        {
+            try { Directory.Delete(mine, recursive: true); } catch (Exception) { } // the folder this made, nothing else
+        }
+    });
+
+    public ShortNamesFactAttribute()
+    {
+        if (!Kept.Value)
+            Skip = "This volume gives new folders no short (8.3) names.";
+    }
+}
