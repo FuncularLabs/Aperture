@@ -423,7 +423,9 @@ public class MoveRecentTests
                 Assert.Empty(questions); // a folder of this library: no question
                 Assert.True(File.Exists(Path.Combine(trips, "a.jpg")), string.Join(" | ", summaries));
                 Assert.True(library.GetAllAnnotations().ContainsKey(@"\\?\" + Path.Combine(trips, "a.jpg")),
-                    "its tags read under the library folder's spelling (kept without the prefix): " + string.Join(", ", library.GetAllAnnotations().Keys));
+                    "its tags read under the library folder's spelling: " + string.Join(", ", library.GetAllAnnotations().Keys));
+                // …and kept without the prefix, though the folder moved into is spelt with it (review round 31, R F-2: R4).
+                Assert.Equal([Path.Combine(trips, "a.jpg")], TagRowPaths(library));
                 Assert.Equal([trips], store.Current.MoveDestinations.Select(d => d.Path)); // the form the load keeps
                 var t = Tiles().First(x => x.FileName == "t.jpg");
                 Assert.DoesNotContain(vm.MoveChoices(t), c => string.Equals(c.Path, trips, StringComparison.OrdinalIgnoreCase)); // where t.jpg is
@@ -434,6 +436,19 @@ public class MoveRecentTests
                 library.ShutdownAsync().GetAwaiter().GetResult();
             }
         });
+    }
+
+    // The paths the library's tags are kept under, as the table holds them (the store's reads fold the spellings together).
+    private static List<string> TagRowPaths(LibraryService library)
+    {
+        using var conn = library.Database.OpenMetadata();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT path FROM annotations;";
+        using var reader = cmd.ExecuteReader();
+        var paths = new List<string>();
+        while (reader.Read())
+            paths.Add(reader.GetString(0));
+        return paths;
     }
 
     [Fact]

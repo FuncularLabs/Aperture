@@ -1962,15 +1962,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             notDeleted.GroupBy(d => DeleteReason(d.Outcome)).Select(g => $"• {g.Count():n0} — {g.Key}"));
     }
 
+    // A file's path as Delete tells files apart by: without the \\?\ a long library folder is kept in (review round 26, R N-1).
+    private static string FileKey(string path) => FileMoves.WithoutPrefix(path);
+
     /// <summary>
     /// Delete and Delete permanently… (0.9.3 item 3): the files the action is for, asked about first (for good: always;
     /// to the Recycle Bin: unless turned off), then deleted off the UI thread (tracked by the library). Every row the
     /// window shows for each file goes with it; the deleted leave the grid at once; what wasn't deleted is said; each
     /// affected folder that isn't watched or paused is indexed again, as after a move. Tags and notes stay.
     /// </summary>
-    // A file's path as Delete tells files apart by: without the \\?\ a long library folder is kept in (review round 26, R N-1).
-    private static string FileKey(string path) => FileMoves.WithoutPrefix(path);
-
     private async Task DeleteAsync(TileVm? tile, bool permanent)
     {
         if (_closing || IsMoving || IsDeleting)

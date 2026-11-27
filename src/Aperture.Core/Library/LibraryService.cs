@@ -548,8 +548,9 @@ public sealed class LibraryService : IDisposable
     /// Deletes the files (to the Recycle Bin unless <paramref name="permanent"/>) through <paramref name="shell"/>, on a pool
     /// thread, tracked as a move is: a switch or exit waits for it, and its token (or the shutdown) stops it before the next
     /// file. Then each deleted file's rows (of those the request names) and their thumbnails go, each only if it's still
-    /// where it was read and its own file (its folder's path and its own) is still gone. A library busy past <see cref="DeleteBusyTimeout"/>
-    /// (<see cref="DeleteResult.RowsRemoved"/> false) keeps the rows a while: <see cref="GetContents"/> leaves them out, and
+    /// where it was read and its own file (its folder's path and its own) is still gone. A library busy past <see cref="DeleteBusyTimeout"/>,
+    /// or failing to remove them otherwise (<see cref="DeleteResult.RowsRemoved"/> false; the outcomes are given either way),
+    /// keeps the rows a while: <see cref="GetContents"/> leaves them out, and
     /// the library tries again every <see cref="DeleteRetryDelay"/> until they've gone (or the file is back on disk, its row
     /// its own again), then says so (<see cref="DeletedRowsSettled"/>). One outcome per file, in order.
     /// </summary>
@@ -565,10 +566,24 @@ public sealed class LibraryService : IDisposable
                 try
                 {
                     var done = FileDeleter.Delete([.. files.Select(f => f.Path)], permanent, shell, owner, linked.Token, ReadAttributes);
-                    var deleted = WithTheirOwnFilesGone(files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).ToList());
-                    var removed = deleted.Count == 0 || RemoveRows(deleted);
+                    // Windows has deleted them: each file's outcome is given whatever their rows do (review round 31, R F-1).
+                    var deleted = files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).ToList();
+                    var removed = deleted.Count == 0;
                     if (!removed)
-                        KeepRemoving(deleted); // the library was busy: kept out, and the rows go once it's free
+                    {
+                        try
+                        {
+                            deleted = WithTheirOwnFilesGone(deleted);
+                            removed = deleted.Count == 0 || RemoveRows(deleted);
+                        }
+                        catch (Microsoft.Data.Sqlite.SqliteException)
+                        {
+                            // The library's folders couldn't be read (a damaged library, a failing disk): every row of the
+                            // deleted files is kept out; RemoveRows reads each row's own file again once the library is held.
+                        }
+                        if (!removed)
+                            KeepRemoving(deleted); // busy, or failing: kept out, and the rows go once they can
+                    }
                     return new DeleteResult(done, removed);
                 }
                 finally { linked.Dispose(); }
@@ -693,16 +708,18 @@ public sealed class LibraryService : IDisposable
 
     // The deleted files' rows, each only where it was read and only while its own file is still gone (read once the library
     // is held: a file restored as the library was waited for keeps its row; one whose drive or share is away now keeps it
-    // too), and their thumbnails; false when the library stayed busy (the caller tries again later, or the folder's next run
-    // removes them). A row's own file: its folder's path and its own, not the path asked for: in a case-sensitive folder
-    // (WSL makes them) a.jpg and A.jpg are two files, which the window asks for together (review round 23, D-1).
+    // too), and their thumbnails; false when the library stayed busy, or the removal failed otherwise (a full disk, an I/O
+    // error, a read-only or damaged library: review round 31, R F-1): the caller tries again later, as long as the library
+    // is open, or the folder's next run removes them. A row's own file: its folder's path and its own, not the path asked
+    // for: in a case-sensitive folder (WSL makes them) a.jpg and A.jpg are two files, which the window asks for together
+    // (review round 23, D-1).
     private bool RemoveRows(IReadOnlyList<DeleteRequest> deleted)
     {
         BeforeRemovingRows?.Invoke(deleted);
         var ids = new List<long>();
-        var rootPaths = RootPaths();
         try
         {
+            var rootPaths = RootPaths();
             using var conn = _db.OpenMetadata();
             conn.DefaultTimeout = Math.Max(1, (int)Math.Ceiling(DeleteBusyTimeout.TotalSeconds));
             // The connection's own wait (5 s, ApertureDatabase) is the floor otherwise (review round 1, R nit 1); set back
@@ -730,18 +747,19 @@ public sealed class LibraryService : IDisposable
             }
             tx.Commit();
         }
-        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode is 5 or 6) // SQLITE_BUSY, SQLITE_LOCKED
+        catch (Microsoft.Data.Sqlite.SqliteException)
         {
-            return false;
+            return false; // SQLITE_BUSY, SQLITE_LOCKED, or any other failure: the transaction rolled back, the rows are there
         }
         try
         {
             if (ids.Count > 0)
                 new ThumbnailStore(_db).DeleteForItems(ids);
         }
-        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode is 5 or 6)
+        catch (Microsoft.Data.Sqlite.SqliteException)
         {
-            // A thumbnail left behind is pruned with the cache; the row is what the grid reads.
+            // Busy, or failing (thumbs.db is a file of its own): a thumbnail left behind is pruned with the cache; the row is
+            // what the grid reads.
         }
         return true;
     }

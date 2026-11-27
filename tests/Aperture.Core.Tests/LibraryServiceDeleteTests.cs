@@ -219,6 +219,103 @@ public class LibraryServiceDeleteTests
         Assert.False(DbRows.Has(f.Library, "a.jpg"));                  // …until the folder's next run removes it
     }
 
+    [Theory]
+    [InlineData(false)] // the files' rows
+    [InlineData(true)] // their thumbnails, once the rows have gone (thumbs.db is a file of its own)
+    public async Task ARowRemovalThatFailsOtherwiseThanBusy_StillGivesEachFilesOutcome(bool thumbnails)
+    {
+        // Review round 31, R F-1 (X5): Windows has deleted the files before the library's rows go. A removal that failed
+        // otherwise than busy (a full disk, an I/O error, a read-only or damaged library or thumbnail cache; here a trigger
+        // that refuses the delete, SQLite's error 19) threw out of the delete: the window had no outcomes, so the deleted
+        // stayed in the grid and what wasn't deleted wasn't said. The outcomes come whatever the rows do. Rows that couldn't
+        // go are kept out of what the library reads and tried again, as for a busy library; a thumbnail left behind is the
+        // cache's (pruned with it).
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        foreach (var row in f.Rows)
+            Assert.NotNull(f.Library.GetOrCreateThumbnail(row.Item.Id, row.FullPath, ThumbSize.Small, row.Item.MTimeUtc.Ticks, isVideo: false));
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var settled = 0;
+        f.Library.DeletedRowsSettled += (_, _) => Interlocked.Increment(ref settled);
+        Refuse(f, thumbnails, "CREATE TRIGGER refuse BEFORE DELETE ON " + (thumbnails ? "thumbs" : "items") + " BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+        var shell = new FakeShell();
+        shell.Busy.Add(f.Photos.Combine("b.jpg"));
+
+        var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg"), f.Request("b.jpg")], permanent: true, shell, IntPtr.Zero);
+
+        Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.InUse], result.Files.Select(d => d.Outcome));
+        Assert.False(File.Exists(f.Photos.Combine("a.jpg")));
+        Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg"); // not read, its row there or not
+        Assert.Contains(f.Rows, r => r.Item.FileName == "b.jpg");
+        Assert.Contains(f.Rows, r => r.Item.FileName == "c.jpg");
+        if (thumbnails)
+        {
+            Assert.True(result.RowsRemoved);
+            Assert.False(DbRows.Has(f.Library, "a.jpg"));
+            return;
+        }
+        Assert.False(result.RowsRemoved);
+        Assert.True(DbRows.Has(f.Library, "a.jpg")); // waits, kept out, as for a busy library…
+        Refuse(f, thumbnails, "DROP TRIGGER refuse;");
+        Assert.True(Eventually(() => !DbRows.Has(f.Library, "a.jpg")), "the row stayed"); // …and goes once it can
+        Assert.True(Eventually(() => Volatile.Read(ref settled) > 0), "nothing said");
+    }
+
+    [Fact]
+    public async Task ADeleteWhoseLibraryFoldersCantBeRead_StillGivesEachFilesOutcome_AndTheRowsGoOnceTheyCan()
+    {
+        // Review round 31, R F-1: the library's folders, read after Windows' delete to find each row's own file, failing to
+        // read too (here the table taken away for the while: the delete's own look and the first try after it). The outcome
+        // is given; the rows are kept out, tried again, and go once the library can be read.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var settled = 0;
+        f.Library.DeletedRowsSettled += (_, _) => Interlocked.Increment(ref settled);
+        var request = f.Request("a.jpg");
+        var gate = new object();
+        var away = false;
+        void Back()
+        {
+            lock (gate)
+            {
+                if (away)
+                    Refuse(f, thumbnails: false, "ALTER TABLE roots_away RENAME TO roots;");
+                away = false;
+            }
+        }
+        var tries = 0;
+        f.Library.BeforeRemovingRows = _ =>
+        {
+            if (Interlocked.Increment(ref tries) == 2)
+                Back(); // the second try finds the folders again
+        };
+        Refuse(f, thumbnails: false, "ALTER TABLE roots RENAME TO roots_away;");
+        away = true;
+        try
+        {
+            var result = await f.Library.DeleteFilesAsync([request], permanent: true, new FakeShell(), IntPtr.Zero);
+
+            Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome);
+            Assert.False(result.RowsRemoved);
+            Assert.True(Eventually(() => !DbRows.Has(f.Library, "a.jpg")), "the row stayed");
+            Assert.True(Eventually(() => Volatile.Read(ref settled) > 0), "nothing said");
+            Assert.True(Volatile.Read(ref tries) >= 2);
+        }
+        finally
+        {
+            Back();
+        }
+        Assert.Contains(f.Rows, r => r.Item.FileName == "b.jpg");
+    }
+
+    // A statement on the library's table or its thumbnail cache, as another program (or a damaged file) would leave it.
+    private static void Refuse(Fixture f, bool thumbnails, string sql)
+    {
+        using var conn = thumbnails ? f.Library.Database.OpenThumbnails() : f.Library.Database.OpenMetadata();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
     // Another writer holds the library (an index run's write) until disposed.
     private static IDisposable HoldTheLibrary(LibraryService library)
     {

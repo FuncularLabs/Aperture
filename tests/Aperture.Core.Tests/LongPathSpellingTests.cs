@@ -282,8 +282,10 @@ public class LongPathSpellingTests
         Directory.CreateDirectory(Path.GetDirectoryName(from)!);
         Directory.CreateDirectory(Path.GetDirectoryName(to)!);
         TestImages.Write(from, 32, 24);
-        LegacyRow(scope, @"\\?\" + from, ["older"], ticks: 10);
+        // The newer row made first (review round 31, D F-1): newer by its time, not the row made last. A file shown under
+        // both spellings (a library made by 0.9.2) whose first tile's tags were given again later.
         LegacyRow(scope, from, ["newer"], ticks: 20);
+        LegacyRow(scope, @"\\?\" + from, ["older"], ticks: 10);
         LegacyRow(scope, @"\\?\" + to, ["stale"], ticks: 30); // a file deleted there before, its tags kept with the prefix
         var moves = new FileMoves(scope.Database);
 

@@ -232,6 +232,36 @@ public class DeleteFilesTests
     }
 
     [Fact]
+    public void ALibraryThatCantRemoveTheRowsOtherwiseThanBusy_TheDeletedLeave_AndTheRestAreSaid()
+    {
+        // Review round 31, R F-1 (X5): a removal of the deleted files' rows failing otherwise than busy (here a trigger that
+        // refuses it, SQLite's error 19) threw out of the library's delete after Windows had deleted the files: nothing was
+        // said, and the deleted file's tile stayed. The folder's run after it fails the same way (and says nothing: 0.9.2's).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5); // no retry within the test
+            using (var conn = f.Library.Database.OpenMetadata())
+            using (var refuse = conn.CreateCommand())
+            {
+                refuse.CommandText = "CREATE TRIGGER refuse BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refused'); END;";
+                refuse.ExecuteNonQuery();
+            }
+            f.Shell.Busy.Add(f.PathOf("b.jpg"));
+            f.Select("a.jpg", "b.jpg");
+
+            f.Delete("a.jpg", permanent: true);
+
+            Assert.False(File.Exists(f.PathOf("a.jpg")));
+            Assert.Equal("Deleted 1 of 2 files.\n\nNot deleted:\n• 1 — in use by another program", Assert.Single(f.Summaries));
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsLoadingView && !f.Tiles.Any(t => t.FileName == "a.jpg"), Wait), "the deleted file's tile stayed");
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500)); // the re-read, and the folder's run
+            Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
+            Assert.Contains(f.Tiles, t => t.FileName == "b.jpg");
+        });
+    }
+
+    [Fact]
     public void ABusyLibrary_TheDeletedTileStaysOut_AfterAReRead_AndTheRowGoesOnceItsFree()
     {
         // Review round 1, R-2: dropped from memory only, the tile came back with the next read of the rows (F5, a run's
