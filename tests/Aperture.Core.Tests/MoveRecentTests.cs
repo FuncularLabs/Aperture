@@ -655,6 +655,40 @@ public class MoveRecentTests
         });
     }
 
+    [Fact]
+    public void TheLookAfterAMoveThatFoundTheFolderGone_IsOffTheUiThread()
+    {
+        // Review round 37, D N-2 (R4, revisions 8–9: "any file that found it gone has it looked at, off the UI thread"; lens
+        // D's probe): a folder on a share that drops partway through a move; its look after the move, on the UI thread,
+        // would hang the window until Windows gives up. The look before any question is pinned too
+        // (`ARecentFoldersNameCheck_IsOffTheUiThread`); this is the one after.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var going = f.Outside.Combine("Going");
+            Directory.CreateDirectory(going);
+            f.Remember(going);
+            f.Library.MovingFile = _ => Directory.Delete(going); // an empty folder of the test's own
+            var ui = Dispatcher.CurrentDispatcher;
+            var looks = new List<bool>();
+            f.Vm.LookAtFolder = path =>
+            {
+                lock (looks)
+                    looks.Add(ui.CheckAccess());
+                return FolderLook.Of(path);
+            };
+
+            f.MoveToRecent(going, "a.jpg");
+
+            Assert.Empty(f.History);
+            lock (looks)
+            {
+                Assert.Equal(2, looks.Count); // before any question, and after the move
+                Assert.DoesNotContain(true, looks);
+            }
+        });
+    }
+
     [Theory]
     [InlineData(FolderPresence.Gone)]
     [InlineData(FolderPresence.OutOfReach)]

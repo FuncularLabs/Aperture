@@ -168,6 +168,32 @@ public class FolderNavTests
     }
 
     [Fact]
+    public void OpenContainingFolder_LooksOffTheUiThread()
+    {
+        // Review round 37, D N-1 (O2: "whether it's there is read off the UI thread"; lens D's probe): the look at a folder on
+        // a share that doesn't answer can take Windows ~42 s; on the UI thread the window would hang that long. The test
+        // above calls back to the UI thread from the look, so it passed either way.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            var ui = Dispatcher.CurrentDispatcher;
+            var onUi = -1;
+            f.Vm.FolderIsThere = path =>
+            {
+                Volatile.Write(ref onUi, ui.CheckAccess() ? 1 : 0);
+                return Directory.Exists(path);
+            };
+
+            f.Vm.OpenFolderLocationCommand.Execute(top);
+
+            Assert.True(Sta.PumpUntil(() => Volatile.Read(ref onUi) >= 0, Wait), "not looked at");
+            Assert.Equal(0, Volatile.Read(ref onUi));
+            Assert.True(Sta.PumpUntil(() => f.Shown.Count == 1, Wait), "nothing shown");
+        });
+    }
+
+    [Fact]
     public void OpenContainingFolder_ShowsTheFolderInItsParent_TopLevelOrNot()
     {
         Sta.Run(() =>
