@@ -423,7 +423,7 @@ public class MoveRecentTests
                 Assert.Empty(questions); // a folder of this library: no question
                 Assert.True(File.Exists(Path.Combine(trips, "a.jpg")), string.Join(" | ", summaries));
                 Assert.True(library.GetAllAnnotations().ContainsKey(@"\\?\" + Path.Combine(trips, "a.jpg")),
-                    "its tags under the library's own spelling: " + string.Join(", ", library.GetAllAnnotations().Keys));
+                    "its tags read under the library folder's spelling (kept without the prefix): " + string.Join(", ", library.GetAllAnnotations().Keys));
                 Assert.Equal([trips], store.Current.MoveDestinations.Select(d => d.Path)); // the form the load keeps
                 var t = Tiles().First(x => x.FileName == "t.jpg");
                 Assert.DoesNotContain(vm.MoveChoices(t), c => string.Equals(c.Path, trips, StringComparison.OrdinalIgnoreCase)); // where t.jpg is

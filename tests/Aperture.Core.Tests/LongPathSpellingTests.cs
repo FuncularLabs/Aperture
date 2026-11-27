@@ -13,11 +13,11 @@ namespace Aperture.Core.Tests;
 
 /// <summary>
 /// A library folder of 260 characters or more as the shell gives one in Aperture.exe, which isn't long-path aware:
-/// <c>\\?\D:\…</c> (0.9.3 review rounds 25–28). Added since revision 30, it's kept without the prefix where that reads as
-/// written (revision 31), and a library made before keeps its folders and tags so as it opens; one kept with it (a name
-/// that needs it) is read without it by the batch's readers: Move to, Delete, Open containing folder, the labels and the
-/// tooltip (0.9.2's Cut, Copy, Open with and Copy full path hand it on as kept). A delete here goes to a fake shell that
-/// deletes only below the test's own folder; nothing reaches the Recycle Bin.
+/// <c>\\?\D:\…</c> (0.9.3 review rounds 25–30). It's kept as the shell gives it, as 0.9.2 kept it (revision 32), so what's
+/// below it is read as written; the batch's readers read it without the prefix: Move to, Delete, Open containing folder,
+/// the labels and the tooltip (0.9.2's Cut, Copy, Open with and Copy full path hand it on as kept); and a file's tags are
+/// one file's under either spelling of its path (<see cref="PathSpellings"/>). Nothing is rewritten as a library opens. A
+/// delete here goes to a fake shell that deletes only below the test's own folder; nothing reaches the Recycle Bin.
 /// </summary>
 public class LongPathSpellingTests
 {
@@ -272,8 +272,9 @@ public class LongPathSpellingTests
     [Fact]
     public void ATagKeptUnderThePrefixedSpelling_MovesWithItsFile_AndIsExportedByItsLibraryFolder()
     {
-        // Review rounds 27–29: a move takes a file's tags under either spelling of its path (the newer, if both), to the new
-        // path; an export finds a tag's library folder whichever spelling either is kept in.
+        // Review rounds 27–30: a move takes a file's tags under either spelling of its path (the newer, if both), to the new
+        // path, and they replace what was kept there under either spelling (a deleted file's tags, X7, newer or not); an
+        // export finds a tag's library folder whichever spelling either is kept in, and gives the path below it.
         using var scope = new ApertureScope();
         var store = new AnnotationStore(scope.Database);
         var from = scope.Library.Combine("Photos", "a.jpg");
@@ -283,34 +284,58 @@ public class LongPathSpellingTests
         TestImages.Write(from, 32, 24);
         LegacyRow(scope, @"\\?\" + from, ["older"], ticks: 10);
         LegacyRow(scope, from, ["newer"], ticks: 20);
+        LegacyRow(scope, @"\\?\" + to, ["stale"], ticks: 30); // a file deleted there before, its tags kept with the prefix
         var moves = new FileMoves(scope.Database);
 
         Assert.Equal(MoveOutcome.Moved, moves.Move(from, Path.GetDirectoryName(to)!).Outcome);
 
         Assert.Equal(["newer"], store.Get(to).Tags);
         Assert.DoesNotContain(RowPaths(scope), p => p.Contains(@"\Photos\", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal([to], RowPaths(scope).Where(p => p.EndsWith(@"\Trips\a.jpg", StringComparison.OrdinalIgnoreCase)));
 
         // Exported by its library folder, whichever spelling either is kept in: a folder kept with the prefix and a tag
-        // without it (a.jpg), and a folder kept without it and a tag with it (b.jpg, a library made before).
+        // without it (a.jpg), and a folder kept without it and a tag with it (Sub\b.jpg, a library made before); each with
+        // its path below that folder.
         scope.Roots.Add(new Root { Path = @"\\?\" + scope.Library.Combine("Trips"), Alias = "Trips", AddedUtc = DateTime.UtcNow });
         scope.Roots.Add(new Root { Path = scope.Library.Combine("Plain"), Alias = "Plain", AddedUtc = DateTime.UtcNow });
-        LegacyRow(scope, @"\\?\" + scope.Library.Combine("Plain", "b.jpg"), ["b"], ticks: 30);
+        LegacyRow(scope, @"\\?\" + scope.Library.Combine("Plain", "Sub", "b.jpg"), ["b"], ticks: 30);
         using var export = new TempDir();
         Assert.Equal(2, new AnnotationTransfer(store, scope.Roots).Export(export.Combine("tags.json")));
-        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(export.Combine("tags.json")));
-        var entries = doc.RootElement.EnumerateObject().Single(p => p.Name.Equals("entries", StringComparison.OrdinalIgnoreCase))
-            .Value.EnumerateArray().Select(e => e.ToString()).ToList();
-        Assert.Contains(entries, e => e.Contains("\"Trips\"") && e.Contains("a.jpg"));
-        Assert.Contains(entries, e => e.Contains("\"Plain\"") && e.Contains("b.jpg"));
+        var entries = System.Text.Json.JsonSerializer.Deserialize<AnnotationDocument>(File.ReadAllText(export.Combine("tags.json")),
+            new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!.Entries;
+        Assert.Equal("a.jpg", Assert.Single(entries, e => e.RootAlias == "Trips").RelPath);
+        Assert.Equal(@"Sub\b.jpg", Assert.Single(entries, e => e.RootAlias == "Plain").RelPath);
+    }
+
+    [Fact]
+    public void AFileWithoutTags_MovedOntoTagsKeptUnderTheDestinationsPrefixedSpelling_ClearsThem()
+    {
+        // Review round 30, D N-1 / R N-1 [×2]: a file deleted from a folder kept with the prefix leaves its tags there (X7);
+        // another file of that name, untagged, moved in (a folder not indexed here: no item row to move) has none. Both
+        // halves of the move see the old row under the destination's \\?\ spelling: the look for anything to move (HasTags),
+        // and the clearing of what was there.
+        using var scope = new ApertureScope();
+        var store = new AnnotationStore(scope.Database);
+        var from = scope.Library.Combine("Photos", "a.jpg");
+        var to = scope.Library.Combine("Trips", "a.jpg");
+        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+        TestImages.Write(from, 32, 24);
+        LegacyRow(scope, @"\\?\" + to, ["stale"], ticks: 10);
+
+        Assert.Equal(MoveOutcome.Moved, new FileMoves(scope.Database).Move(from, Path.GetDirectoryName(to)!).Outcome);
+
+        Assert.Empty(store.Get(to).Tags);
+        Assert.DoesNotContain(RowPaths(scope), p => p.EndsWith(@"\Trips\a.jpg", StringComparison.OrdinalIgnoreCase));
     }
 
     [Theory]
     [InlineData(false)] // the folder removed, then added again (Add folder's picker gives it with \\?\)
     [InlineData(true)] // a folder inside it added as a folder of its own
-    public void ALibraryFolderKeptWithThePrefixBefore_ShowsItsTags_OnceAddedAgainTheNewWay(bool nested)
+    public void ALibraryFolderKeptWithThePrefixBefore_ShowsItsTags_OnceAddedAgain(bool nested)
     {
         // Review round 28, R F-1: lens R's cases (a) and (b), with the library opened again first, as one made before 0.9.3
-        // is: its tags show on the new folder's tiles.
+        // is: its tags show on the new folder's tiles. Both folders are kept as the shell gives them (revision 32); this
+        // pins that no rewrite at open, nor a re-add, parts a tile from its tags.
         Sta.Run(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -390,8 +415,8 @@ public class LongPathSpellingTests
     {
         // Review round 27, R-1 (Minor; 0.9.2 had it right): the moved files' tags are kept under the folder Move to moves them
         // into; that was spelt without the prefix, and the folder, when it came in (included, or added), was read with it:
-        // no tile read them. A folder not indexed here is built from the library folder's own spelling, as this library's
-        // are; one added is kept without the prefix.
+        // no tile read them. The moved files' tags are kept without the prefix, and read under either spelling of their
+        // paths (revision 32), so the folder's tiles show them however it comes in: as given, the shell's \\?\ and all.
         Sta.Run(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
