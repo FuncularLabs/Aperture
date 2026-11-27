@@ -3,7 +3,10 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Aperture.App;
+using Aperture.App.Services;
 using Aperture.App.ViewModels;
+using Aperture.Core.Library;
+using Aperture.Core.Settings;
 using Aperture.Core.Tests.Support;
 
 namespace Aperture.Core.Tests;
@@ -193,6 +196,74 @@ public class DeleteDialogTests
         Assert.Equal(new DeleteAnswer(false, false), dialog.Answer);
     }
 
+    // What a press in the window's own question saw.
+    private sealed class Asked
+    {
+        public bool Found, OverItsOwner, OffScreen, Active, LeftOpen;
+    }
+
+    // As every window the tests show: off screen and not activated (review round 45, R N-1: placed over an off-screen owner,
+    // Windows put the question on the nearest monitor, activated).
+    private static void OffScreen(Window window)
+    {
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = -20000;
+        window.Top = -20000;
+        window.ShowActivated = false;
+    }
+
+    private static Window OwnerOffScreen()
+    {
+        var owner = new Window { Width = 300, Height = 200, ShowInTaskbar = false };
+        OffScreen(owner);
+        owner.Show();
+        return owner;
+    }
+
+    // Runs act on the first Delete question this thread shows, once it's shown; any still open 10 s on is closed and the
+    // test fails, rather than holding the run (review round 45, R N-2: the look stopped once the question was found, and a
+    // press that left it open hung the run). Only this thread's: the presentation sources are the process's.
+    private static DispatcherTimer PressWhenShown(Window owner, Action<DeleteDialog> act, Asked asked)
+    {
+        var started = DateTime.UtcNow;
+        return new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (s, _) =>
+        {
+            var shown = PresentationSource.CurrentSources.OfType<PresentationSource>().Where(p => p.CheckAccess())
+                .Select(p => p.RootVisual).OfType<DeleteDialog>().Where(d => d.IsVisible).ToList();
+            if (!asked.Found && shown.Count > 0)
+            {
+                var dialog = shown[0];
+                asked.Found = true;
+                asked.OverItsOwner = ReferenceEquals(dialog.Owner, owner);
+                asked.OffScreen = dialog.Left <= -10000 && dialog.Top <= -10000;
+                asked.Active = dialog.IsActive; // it mustn't take the keyboard from whatever the user is typing in
+                act(dialog);
+            }
+            else if (DateTime.UtcNow - started > TimeSpan.FromSeconds(10))
+            {
+                ((DispatcherTimer)s!).Stop();
+                asked.LeftOpen = shown.Count > 0;
+                foreach (var open in shown)
+                    open.Close();
+            }
+        }, owner.Dispatcher);
+    }
+
+    private static void AssertAsked(Asked asked)
+    {
+        Assert.False(asked.LeftOpen, "the question was still open 10 s on");
+        Assert.True(asked.Found, "no question was shown");
+        Assert.True(asked.OverItsOwner, "the question isn't over its owner");
+        Assert.True(asked.OffScreen, "the question was put on screen");
+        Assert.False(asked.Active, "the question took the keyboard");
+    }
+
+    private static void TickAndPress(DeleteDialog dialog, string button)
+    {
+        Named<CheckBox>(dialog, "NeverAskCheck").IsChecked = true;
+        Press.Button(Named<Button>(dialog, button));
+    }
+
     [Theory]
     [InlineData(false, "DeleteButton", true, true)]
     [InlineData(false, "CancelButton", false, false)]
@@ -200,62 +271,113 @@ public class DeleteDialogTests
     [InlineData(true, "CancelButton", false, false)]
     public void TheWindowsOwnQuestion_ShowsTheDialog_AndAnswersWhatWasPressed(bool permanent, string button, bool go, bool neverAsk)
     {
-        // Review round 44, D F-1 (X2, X3; round 43's R N-1, one link on): every delete test replaces ConfirmDelete and the
-        // tests above build the dialog themselves, so the view model's own question, the only path from the dialog to a
-        // delete, ran under no test: answering go whatever was pressed (lens D's OWN-2), or without asking (OWN-1), passed
-        // the whole suite. Asked over an owner of the test's own, off screen; the dialog found once drawn, the box ticked
-        // and a button pressed.
+        // Review round 44, D F-1 (X2, X3; round 43's R N-1, one link on): the tests above build the dialog themselves, so the
+        // view model's own question, the only path from the dialog to a delete, ran under no test: answering go whatever was
+        // pressed (lens D's OWN-2), or without asking (OWN-1), passed the whole suite. Asked over an owner of the test's own,
+        // the question placed off screen as the tests' windows are; the box ticked and a button pressed once it's shown.
         DeleteAnswer? answer = null;
-        var found = false;
-        var ownedByIt = false;
-        var leftOpen = false;
-        // Every delete question shown on this thread, owned or not (an unowned one is found too, and fails the owner check
-        // rather than hanging the test).
-        static List<DeleteDialog> Shown() =>
-            [.. PresentationSource.CurrentSources.OfType<PresentationSource>().Select(p => p.RootVisual).OfType<DeleteDialog>()];
+        var asked = new Asked();
         Sta.Run(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-            var owner = new Window
-            {
-                Width = 300, Height = 200, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
-                ShowActivated = false, ShowInTaskbar = false,
-            };
-            owner.Show();
-            var started = DateTime.UtcNow;
-            var look = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (s, _) =>
-            {
-                var dialog = Shown().FirstOrDefault(d => d.IsVisible);
-                if (dialog is not null && !found)
-                {
-                    found = true;
-                    ownedByIt = ReferenceEquals(dialog.Owner, owner);
-                    ((DispatcherTimer)s!).Stop();
-                    Named<CheckBox>(dialog, "NeverAskCheck").IsChecked = true;
-                    Press.Button(Named<Button>(dialog, button));
-                }
-                else if (DateTime.UtcNow - started > TimeSpan.FromSeconds(10))
-                {
-                    leftOpen = true;
-                    ((DispatcherTimer)s!).Stop();
-                    foreach (var open in Shown())
-                        open.Close();
-                }
-            }, owner.Dispatcher);
+            var owner = OwnerOffScreen();
+            var press = PressWhenShown(owner, d => TickAndPress(d, button), asked);
             try
             {
-                answer = MainViewModel.AskDeleteWithDialog(new DeleteQuestion(permanent, 2, null), owner);
+                answer = MainViewModel.AskDeleteWithDialog(new DeleteQuestion(permanent, 2, null), owner, OffScreen);
             }
             finally
             {
-                look.Stop();
+                press.Stop();
                 owner.Close();
             }
         });
 
-        Assert.False(leftOpen, "the question was still open 10 s on");
-        Assert.True(found, "no dialog was shown");
-        Assert.True(ownedByIt, "the dialog isn't over its owner");
+        AssertAsked(asked);
         Assert.Equal(new DeleteAnswer(go, neverAsk), answer);
+    }
+
+    // Deletes for real (the test's own temp file only, refusing any other path), counting its calls.
+    private sealed class CountingShell(string mine) : IShellDelete
+    {
+        public int Calls;
+
+        public ShellDeleteRun Delete(IReadOnlyList<string> paths, bool recycle, IntPtr owner, CancellationToken ct)
+        {
+            Calls++;
+            foreach (var path in paths)
+            {
+                if (!Path.GetFullPath(path).StartsWith(mine + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("refused: not this test's file: " + path);
+                File.Delete(path);
+            }
+            return new ShellDeleteRun([.. paths.Select(p => new ShellItemResult(p, 0x00270008, false))], Aborted: false);
+        }
+    }
+
+    [Theory]
+    [InlineData("CancelButton", false)]
+    [InlineData("DeleteButton", true)]
+    public void Delete_AsksTheWindowsOwnQuestion_AndDoesWhatWasPressed(string button, bool deleted)
+    {
+        // Review round 45, R N-3 (X2: "First, unless turned off, it asks"; round 44's D F-1, one link on): every delete test
+        // set its own question, so the link from Delete to the window's own ran under none: answering go without asking (lens
+        // R's OWN-2) passed the whole suite; asking with no owner (OWN-3) passed every delete class. Unset here: Delete asks
+        // the real question, over the test's owner, off screen. Cancel deletes nothing and keeps no tick; Delete deletes, and
+        // keeps it.
+        var asked = new Asked();
+        var calls = -1;
+        var askAfter = true;
+        var gone = false;
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var photos = new TempDir();
+            TestImages.Write(photos.Combine("a.jpg"), 32, 24);
+            var library = new LibraryService(data.Path);
+            library.IndexRoot(library.AddRoot(photos.Path, "Photos"));
+            var owner = OwnerOffScreen();
+            var shell = new CountingShell(Path.GetFullPath(photos.Path));
+            var vm = new MainViewModel(library, new ThumbnailService(library))
+            {
+                Prefs = AppPrefsStore.InMemory(),
+                Deleter = shell,
+                ShowDeleteSummary = _ => { },
+                QuestionOwner = () => owner,
+                PlaceQuestion = OffScreen,
+            };
+            try
+            {
+                Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView && vm.ItemsView?.Cast<object>().OfType<TileVm>().Any() == true,
+                    TimeSpan.FromSeconds(20)));
+                var tile = vm.ItemsView!.Cast<object>().OfType<TileVm>().Single();
+                var press = PressWhenShown(owner, d => TickAndPress(d, button), asked);
+                try
+                {
+                    vm.DeleteCommand.Execute(tile);
+                    Assert.True(Sta.PumpUntil(() => !vm.IsDeleting, TimeSpan.FromSeconds(20)), "still deleting");
+                    Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));
+                }
+                finally
+                {
+                    press.Stop();
+                }
+                calls = shell.Calls;
+                askAfter = vm.AskBeforeDeleting;
+                gone = !File.Exists(photos.Combine("a.jpg"));
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+                owner.Close();
+            }
+        });
+
+        AssertAsked(asked);
+        Assert.Equal(deleted ? 1 : 0, calls);
+        Assert.Equal(deleted, gone);
+        Assert.Equal(!deleted, askAfter); // the tick kept with Delete only
     }
 }

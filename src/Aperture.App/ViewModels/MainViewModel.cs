@@ -1909,20 +1909,36 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     internal Func<IntPtr> DeleteOwner { get; set; } = () =>
         System.Windows.Application.Current?.MainWindow is { } window ? new System.Windows.Interop.WindowInteropHelper(window).Handle : IntPtr.Zero;
 
-    /// <summary>Asks before a delete (<see cref="DeleteDialog"/>). Settable for tests.</summary>
-    internal Func<DeleteQuestion, DeleteAnswer> ConfirmDelete { get; set; } =
-        question => AskDeleteWithDialog(question, System.Windows.Application.Current?.MainWindow);
+    /// <summary>
+    /// Asks before a delete. Settable for tests; unset, the window's own question (<see cref="AskDeleteWithDialog"/>), over
+    /// <see cref="QuestionOwner"/>, placed by <see cref="PlaceQuestion"/>.
+    /// </summary>
+    internal Func<DeleteQuestion, DeleteAnswer>? ConfirmDelete { get; set; }
+
+    /// <summary>The window Delete's question is shown over: the main window. Settable for tests (one of their own, off screen).</summary>
+    internal Func<System.Windows.Window?> QuestionOwner { get; set; } = () => System.Windows.Application.Current?.MainWindow;
+
+    /// <summary>
+    /// Where Delete's question is put before it's shown; unset, over its owner (as the dialog says). Settable for tests: off
+    /// screen and not activated, as every window the tests show (review round 45, R N-1).
+    /// </summary>
+    internal Action<System.Windows.Window>? PlaceQuestion { get; set; }
+
+    private DeleteAnswer AskTheQuestion(DeleteQuestion question) =>
+        ConfirmDelete is { } ask ? ask(question) : AskDeleteWithDialog(question, QuestionOwner(), PlaceQuestion);
 
     /// <summary>Says what a delete left where it was. Settable for tests.</summary>
     internal Action<string> ShowDeleteSummary { get; set; } = summary =>
         System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!, summary, "Delete",
             System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
 
-    // The question itself: the dialog, over its owner (the main window; a test's own, off screen: review round 44, D F-1),
-    // shown modally, and what was chosen in it.
-    internal static DeleteAnswer AskDeleteWithDialog(DeleteQuestion question, System.Windows.Window? owner)
+    // The question itself: the dialog, over its owner (the main window; a test's own: review round 44, D F-1), put where
+    // place says (a test's: off screen, not activated; review round 45, R N-1), shown modally, and what was chosen in it.
+    internal static DeleteAnswer AskDeleteWithDialog(DeleteQuestion question, System.Windows.Window? owner,
+        Action<System.Windows.Window>? place = null)
     {
         var dialog = new DeleteDialog(question) { Owner = owner };
+        place?.Invoke(dialog);
         dialog.ShowDialog();
         return dialog.Answer;
     }
@@ -1986,7 +2002,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         if (permanent || AskBeforeDeleting)
         {
-            var answer = ConfirmDelete(new DeleteQuestion(permanent, targets.Count, targets.Count == 1 ? targets[0].FileName : null));
+            var answer = AskTheQuestion(new DeleteQuestion(permanent, targets.Count, targets.Count == 1 ? targets[0].FileName : null));
             if (!answer.Go || _closing)
                 return;
             if (!permanent && answer.NeverAsk)
