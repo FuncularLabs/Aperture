@@ -265,8 +265,8 @@ public class DeleteFilesTests
     public void ABusyLibrary_TheDeletedTileStaysOut_AfterAReRead_AndTheRowGoesOnceItsFree()
     {
         // Review round 1, R-2: dropped from memory only, the tile came back with the next read of the rows (F5, a run's
-        // end), while the indexer held the library. It stays out until a read no longer has the row, and the library
-        // removes the row once it's free.
+        // end), while the indexer held the library. The library keeps the row out of every read until a try that holds it
+        // removes the row, which it does once it's free (or finds the file back or out of reach: DeleteFilesAsync's summary).
         Sta.Run(() =>
         {
             using var f = new Fixture();
@@ -306,8 +306,8 @@ public class DeleteFilesTests
     [Fact]
     public void AFileRestored_AfterABusyDelete_ShowsAgain()
     {
-        // The files kept out after a busy delete are kept out only until a read of the library no longer has them: one
-        // restored from the Recycle Bin later, and indexed again, shows.
+        // A file deleted while the library was busy, its row removed once the library was free (nothing kept out after
+        // that: DeleteFilesAsync's summary), then restored from the Recycle Bin and indexed again, shows.
         Sta.Run(() =>
         {
             using var f = new Fixture();
@@ -331,7 +331,7 @@ public class DeleteFilesTests
                 held.Dispose();
             }
             Assert.True(Sta.PumpUntil(() => !DbRows.Has(f.Library, "a.jpg"), Wait));
-            f.Vm.RefreshView(); // a read without it
+            f.Vm.RefreshView(); // the view reads the rows again: a.jpg's has gone
 
             TestImages.Write(f.PathOf("a.jpg"), 32, 24); // restored
             f.Library.IndexRoot(f.Tile("b.jpg").Row.Item.RootId is var id ? f.Library.GetRoots().Single(r => r.Id == id) : null!);
