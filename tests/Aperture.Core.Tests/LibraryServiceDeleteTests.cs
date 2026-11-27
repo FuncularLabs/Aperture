@@ -307,6 +307,134 @@ public class LibraryServiceDeleteTests
         Assert.Contains(f.Rows, r => r.Item.FileName == "b.jpg");
     }
 
+    [Fact]
+    public async Task ARestoredFile_WhileAnotherDeletedFilesRowsCantGo_ShowsAgain()
+    {
+        // Review round 32, R N-1 (X5: kept out "until its rows have gone or the file is back on disk", read once the library
+        // is held): a library that can't remove the rows (here a trigger refusing it, SQLite's error 19) held at each try;
+        // a.jpg, restored from the Recycle Bin, was read as back, but b.jpg's removal failed the try, and a.jpg stayed out
+        // of every read for the session. Each try lets out what it found back, settled as such, whatever the others' rows do.
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var settled = new List<long>();
+        f.Library.DeletedRowsSettled += (_, roots) =>
+        {
+            lock (settled)
+                settled.AddRange(roots);
+        };
+        Refuse(f, thumbnails: false, "CREATE TRIGGER refuse BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+
+        // b.jpg first: its removal fails before a.jpg's row comes up, so a.jpg is read as back only if every row is looked at
+        // before any is removed.
+        var result = await f.Library.DeleteFilesAsync([f.Request("b.jpg"), f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+        Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.Deleted], result.Files.Select(d => d.Outcome));
+        Assert.False(result.RowsRemoved);
+        Assert.Equal(["c.jpg"], f.Rows.Select(r => r.Item.FileName));
+        TestImages.Write(f.Photos.Combine("a.jpg"), 32, 24); // restored
+
+        Assert.True(Eventually(() => f.Rows.Any(r => r.Item.FileName == "a.jpg")), "the restored file stays hidden");
+        Assert.Equal(2, f.Library.CountForRoot(f.Root.Id));
+        Thread.Sleep(500); // tries come and go
+        lock (settled)
+            Assert.Equal([f.Root.Id], settled); // said once: a.jpg, settled, isn't tried (or said) again
+        Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "b.jpg"); // still kept out: its row can't go yet
+        Assert.True(DbRows.Has(f.Library, "b.jpg"));
+
+        Refuse(f, thumbnails: false, "DROP TRIGGER refuse;");
+        Assert.True(Eventually(() => !DbRows.Has(f.Library, "b.jpg")), "b.jpg's row stayed");
+        Assert.True(Eventually(() =>
+        {
+            lock (settled)
+                return settled.Count >= 2;
+        }), "b.jpg's settling not said");
+        Assert.True(DbRows.Has(f.Library, "a.jpg")); // its own again: kept
+        Assert.Equal(["a.jpg", "c.jpg"], f.Rows.Select(r => r.Item.FileName).Order());
+    }
+
+    [Fact]
+    public async Task AFileRestoredBeforeTheFirstTry_WhileAnotherDeletedFilesRowsCantGo_IsntKeptOut()
+    {
+        // Review round 32, R N-1: found back by the delete's own first try at the rows (the library held), whatever the other
+        // file's removal does, it isn't kept out at all.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5); // no retry within the test
+        Refuse(f, thumbnails: false, "CREATE TRIGGER refuse BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+        var tries = 0;
+        f.Library.BeforeRemovingRows = _ =>
+        {
+            if (Interlocked.Increment(ref tries) == 1)
+                TestImages.Write(f.Photos.Combine("a.jpg"), 32, 24); // restored as the delete came to the rows
+        };
+
+        var result = await f.Library.DeleteFilesAsync([f.Request("b.jpg"), f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+
+        Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.Deleted], result.Files.Select(d => d.Outcome));
+        Assert.False(result.RowsRemoved); // b.jpg's is kept out
+        Assert.Equal(["a.jpg"], f.Rows.Select(r => r.Item.FileName));
+        Assert.Equal(1, f.Library.CountForRoot(f.Root.Id));
+    }
+
+    [Fact]
+    public async Task ABusyDelete_WhoseFileGoesOutOfReachAfterWindows_TriesOnceTheLibraryIsFree_ThenStops()
+    {
+        // Found in round 32's fix layer (before review): a deleted file whose rows were all kept (its drive went just after
+        // Windows deleted it: not known gone) left a try with no rows to remove; once the library was free, that try removed
+        // nothing, settled nothing, and went on every DeleteRetryDelay until the library closed. A try that goes through ends
+        // the retry, rows or not.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        var path = f.Photos.Combine("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var looksAtTheFile = 0;
+        var away = false;
+        f.Library.ReadAttributes = p =>
+        {
+            if (Volatile.Read(ref away) && p.StartsWith(f.Photos.Path, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The network path was not found.");
+            if (string.Equals(p, path, StringComparison.OrdinalIgnoreCase) && Interlocked.Increment(ref looksAtTheFile) == 2)
+                Volatile.Write(ref away, true); // the look after Windows finds it gone; then its drive goes
+            return File.GetAttributes(p);
+        };
+        var tries = 0;
+        f.Library.BeforeRemovingRows = _ => Interlocked.Increment(ref tries);
+        using (HoldTheLibrary(f.Library))
+        {
+            var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            Assert.Equal(DeleteOutcome.Deleted, Assert.Single(result.Files).Outcome);
+        }
+        Volatile.Write(ref away, false);
+
+        Assert.True(Eventually(() => Volatile.Read(ref tries) >= 2), "never tried once free");
+        Thread.Sleep(400); // a try under way ends
+        var settledAt = Volatile.Read(ref tries);
+        Thread.Sleep(800); // eight retry delays
+        Assert.Equal(settledAt, Volatile.Read(ref tries));
+        Assert.Contains(f.Rows, r => r.Item.FileName == "a.jpg"); // not known gone: its row kept, and shown
+    }
+
+    [Fact]
+    public async Task ABusyLibrary_ADeleteThatDeletedNothing_DoesntWaitForIt()
+    {
+        // Review round 32, D RN-1 (lens D's probe): only the deleted files' rows are removed; a delete that deleted none (each
+        // in use) has none to remove, and doesn't wait for a busy library ("Deleting…" up, Delete and Move to unavailable).
+        using var f = new Fixture("a.jpg");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromSeconds(3);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMinutes(5);
+        var shell = new FakeShell();
+        shell.Busy.Add(f.Photos.Combine("a.jpg"));
+        var tries = 0;
+        f.Library.BeforeRemovingRows = _ => Interlocked.Increment(ref tries);
+        using var held = HoldTheLibrary(f.Library);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, shell, IntPtr.Zero);
+
+        Assert.Equal(DeleteOutcome.InUse, Assert.Single(result.Files).Outcome);
+        Assert.True(result.RowsRemoved);
+        Assert.Equal(0, Volatile.Read(ref tries));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"waited {clock.Elapsed}");
+    }
+
     // A statement on the library's table or its thumbnail cache, as another program (or a damaged file) would leave it.
     private static void Refuse(Fixture f, bool thumbnails, string sql)
     {

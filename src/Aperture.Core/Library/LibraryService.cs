@@ -574,7 +574,9 @@ public sealed class LibraryService : IDisposable
                         try
                         {
                             deleted = WithTheirOwnFilesGone(deleted);
-                            removed = deleted.Count == 0 || RemoveRows(deleted);
+                            var removal = deleted.Count == 0 ? new RowRemoval(true, []) : RemoveRows(deleted);
+                            deleted = Without(deleted, removal.Kept); // back, or out of reach: kept, not kept out
+                            removed = removal.Removed;
                         }
                         catch (Microsoft.Data.Sqlite.SqliteException)
                         {
@@ -643,9 +645,10 @@ public sealed class LibraryService : IDisposable
     internal TimeSpan DeleteRetryDelay { get; set; } = TimeSpan.FromSeconds(2);
 
     // The deleted files' rows, kept out of what's read and tried again until the library is free (an index run holds it
-    // batch after batch), tracked as the delete was: a switch or exit stops it between tries. A file back on disk by then
-    // (restored from the Recycle Bin) keeps its row, read once the library is held: it's its own again. Settled, the files
-    // are no longer kept out, and the library says which folders to read again.
+    // batch after batch), or can remove them, tracked as the delete was: a switch or exit stops it between tries. A file
+    // back on disk by then (restored from the Recycle Bin) keeps its row, read once the library is held: it's its own again,
+    // and settles at that try, whatever the other files' rows do (a removal that fails: review round 32, R N-1). Settled,
+    // rows are no longer kept out, and the library says which folders to read again.
     private void KeepRemoving(IReadOnlyList<DeleteRequest> deleted)
     {
         lock (_keptOutLock)
@@ -660,16 +663,24 @@ public sealed class LibraryService : IDisposable
             {
                 try
                 {
+                    var remaining = deleted;
                     while (!stop.IsCancellationRequested)
                     {
                         await Task.Delay(DeleteRetryDelay, stop).ConfigureAwait(false);
-                        if (!RemoveRows(deleted))
-                            continue;
-                        lock (_keptOutLock)
-                            foreach (var row in deleted.SelectMany(f => f.Rows))
-                                _keptOut.Remove(row);
-                        DeletedRowsSettled?.Invoke(this, [.. deleted.SelectMany(f => f.Rows).Select(r => r.RootId).Distinct()]);
-                        return;
+                        var removal = RemoveRows(remaining);
+                        // Through: every row settles (removed, or kept), and the retry ends, rows or none. Not: what was
+                        // found kept settles now; the rest is tried again.
+                        IReadOnlyList<ItemKey> settled = removal.Removed ? [.. remaining.SelectMany(f => f.Rows)] : removal.Kept;
+                        if (settled.Count > 0)
+                        {
+                            lock (_keptOutLock)
+                                foreach (var row in settled)
+                                    _keptOut.Remove(row);
+                            DeletedRowsSettled?.Invoke(this, [.. settled.Select(r => r.RootId).Distinct()]);
+                        }
+                        if (removal.Removed)
+                            return;
+                        remaining = Without(remaining, removal.Kept);
                     }
                 }
                 catch (OperationCanceledException)
@@ -708,15 +719,17 @@ public sealed class LibraryService : IDisposable
 
     // The deleted files' rows, each only where it was read and only while its own file is still gone (read once the library
     // is held: a file restored as the library was waited for keeps its row; one whose drive or share is away now keeps it
-    // too), and their thumbnails; false when the library stayed busy, or the removal failed otherwise (a full disk, an I/O
-    // error, a read-only or damaged library: review round 31, R F-1): the caller tries again later, as long as the library
-    // is open, or the folder's next run removes them. A row's own file: its folder's path and its own, not the path asked
+    // too), and their thumbnails. Not removed when the library stayed busy, or the removal failed otherwise (a full disk, an
+    // I/O error, a read-only or damaged library: review round 31, R F-1): the caller tries again later, as long as the
+    // library is open, or the folder's next run removes them. Either way, the rows found not gone once the library was held
+    // are given back as kept (review round 32, R N-1). A row's own file: its folder's path and its own, not the path asked
     // for: in a case-sensitive folder (WSL makes them) a.jpg and A.jpg are two files, which the window asks for together
     // (review round 23, D-1).
-    private bool RemoveRows(IReadOnlyList<DeleteRequest> deleted)
+    private RowRemoval RemoveRows(IReadOnlyList<DeleteRequest> deleted)
     {
         BeforeRemovingRows?.Invoke(deleted);
         var ids = new List<long>();
+        var kept = new List<ItemKey>();
         try
         {
             var rootPaths = RootPaths();
@@ -732,24 +745,25 @@ public sealed class LibraryService : IDisposable
             var root = cmd.Parameters.Add("@root", Microsoft.Data.Sqlite.SqliteType.Integer);
             var rel = cmd.Parameters.Add("@rel", Microsoft.Data.Sqlite.SqliteType.Text);
             var look = new Indexing.Indexer.Absence { ReadAttributes = ReadAttributes ?? File.GetAttributes }; // gone, not merely away
+            var gone = new List<ItemKey>();
             foreach (var file in deleted)
-            {
                 foreach (var row in file.Rows)
-                {
-                    if (look.At(OwnPath(rootPaths, row, file)) != Indexing.Indexer.Absence.Look.Gone)
-                        continue;
-                    root.Value = row.RootId;
-                    rel.Value = row.RelPath;
-                    using var reader = cmd.ExecuteReader();
-                    while (reader.Read())
-                        ids.Add(reader.GetInt64(0));
-                }
+                    (look.At(OwnPath(rootPaths, row, file)) == Indexing.Indexer.Absence.Look.Gone ? gone : kept).Add(row);
+            foreach (var row in gone)
+            {
+                root.Value = row.RootId;
+                rel.Value = row.RelPath;
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                    ids.Add(reader.GetInt64(0));
             }
             tx.Commit();
         }
         catch (Microsoft.Data.Sqlite.SqliteException)
         {
-            return false; // SQLITE_BUSY, SQLITE_LOCKED, or any other failure: the transaction rolled back, the rows are there
+            // SQLITE_BUSY, SQLITE_LOCKED, or any other failure: the transaction rolled back, the rows are there. What was
+            // found kept (read with the library held; none if it was never held) is kept all the same.
+            return new RowRemoval(false, kept);
         }
         try
         {
@@ -761,7 +775,18 @@ public sealed class LibraryService : IDisposable
             // Busy, or failing (thumbs.db is a file of its own): a thumbnail left behind is pruned with the cache; the row is
             // what the grid reads.
         }
-        return true;
+        return new RowRemoval(true, kept);
+    }
+
+    // A try at the deleted files' rows: whether the rows found gone were removed, and the rows found not gone (the file back
+    // on disk, or out of reach), which keep theirs.
+    private readonly record struct RowRemoval(bool Removed, IReadOnlyList<ItemKey> Kept);
+
+    // The deleted files without the rows given (kept), and without a file left with none.
+    private static List<DeleteRequest> Without(IReadOnlyList<DeleteRequest> files, IReadOnlyList<ItemKey> rows)
+    {
+        var drop = rows.ToHashSet();
+        return [.. files.Select(f => f with { Rows = [.. f.Rows.Where(r => !drop.Contains(r))] }).Where(f => f.Rows.Count > 0)];
     }
 
     // A connection's busy wait for the while, then the library's own again.
