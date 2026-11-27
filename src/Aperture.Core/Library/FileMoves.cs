@@ -344,7 +344,7 @@ public sealed class FileMoves(ApertureDatabase database)
     }
 
     // A drive's or a share's path without the \\?\ (or \\?\UNC\) that takes it as written; any other path as it is.
-    internal static string WithoutPrefix(string path)
+    public static string WithoutPrefix(string path)
     {
         if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
             return @"\\" + path[8..];

@@ -364,17 +364,19 @@ public class FileDeleterTests
             edge = Path.Combine(edge, "qqqqqqqq");
         Directory.CreateDirectory(edge);
         var at = Path.Combine(edge, new string('c', 260 - edge.Length - 5) + ".jpg");
-        foreach (var file in new[] { a, b, at })
+        var prefixed = Path.Combine(plain, "d.jpg"); // given with \\?\, as in a long library folder added so (review round 26, R N-3)
+        foreach (var file in new[] { a, b, at, prefixed })
             File.WriteAllText(file, "x");
-        Assert.True(a.Length > 260 && b.Length > 260);
+        Assert.True(a.Length > 260 && b.Length > 260 && prefixed.Length > 260);
         Assert.Equal(260, at.Length);
 
-        var lines = Probe.Run("delete", a, b, at);
+        var lines = Probe.Run("delete", a, b, at, @"\\?\" + prefixed);
 
-        Assert.Equal(["not long-path aware", nameof(DeleteOutcome.Deleted), nameof(DeleteOutcome.Deleted), nameof(DeleteOutcome.Deleted)], lines);
+        Assert.Equal(["not long-path aware", .. Enumerable.Repeat(nameof(DeleteOutcome.Deleted), 4)], lines);
         Assert.False(File.Exists(a));
         Assert.False(File.Exists(b));
         Assert.False(File.Exists(at));
+        Assert.False(File.Exists(prefixed));
     }
 
     [Fact]
@@ -396,6 +398,30 @@ public class FileDeleterTests
         Assert.False(File.Exists(a));
         Assert.Equal(@"\\?\" + b, Assert.Single(run.Items).Path); // said of the path as given
         Assert.False(File.Exists(b));
+    }
+
+    [Fact]
+    public void AFileInTheLongPathSpelling_ThatWindowsDeleteReadsAsAnother_IsSaidSo()
+    {
+        // Review round 26, D-3: what Windows' delete says of a path given with \\?\ is said of that path (it's given the path
+        // without): "c.jpg." beside c.jpg, read as c.jpg, is a name read as another, and neither file is touched.
+        using var dir = new TempDir();
+        var odd = @"\\?\" + dir.Combine("c.jpg.");
+        var twin = dir.Combine("c.jpg");
+        File.WriteAllText(odd, "odd");
+        File.WriteAllText(twin, "twin");
+        try
+        {
+            var done = FileDeleter.Delete([odd], permanent: true, FileDeleter.Windows, IntPtr.Zero, CancellationToken.None);
+
+            Assert.Equal(DeleteOutcome.NameReadAsAnother, Assert.Single(done).Outcome);
+            Assert.Equal("odd", File.ReadAllText(odd));
+            Assert.Equal("twin", File.ReadAllText(twin));
+        }
+        finally
+        {
+            File.Delete(odd); // TempDir can't remove a name only \\?\ makes
+        }
     }
 
     [Fact]

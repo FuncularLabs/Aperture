@@ -220,4 +220,41 @@ public class FolderNavTests
             Assert.Equal([tile.FullPath], f.Shown);
         });
     }
+
+    [Fact]
+    public void InALibraryFolderAddedInTheLongPathSpelling_OpenContainingFolder_GivesExplorerThePathWithoutThePrefix()
+    {
+        // Review round 26, D-2: a library folder added as the picker gives one of 260 characters or more (\\?\…, kept so):
+        // the shell, which Explorer reads a path with, refuses a path with the prefix on it. Given without it.
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var disk = new TempDir();
+            TestImages.Write(disk.Combine("Pictures", "a.jpg"), 32, 24);
+            var library = new LibraryService(data.Path);
+            var root = library.AddRoot(@"\\?\" + disk.Combine("Pictures"), "Pictures");
+            library.IndexRoot(root);
+            var shown = new List<string>();
+            var vm = new MainViewModel(library, new ThumbnailService(library)) { ShowInExplorer = shown.Add };
+            try
+            {
+                Assert.True(Sta.PumpUntil(() => vm.LoadedItemCount is not null && !vm.IsLoadingView && vm.FolderTree.Count == 1
+                    && vm.ItemsView?.Cast<object>().OfType<TileVm>().Any() == true, Wait));
+                var tile = vm.ItemsView!.Cast<object>().OfType<TileVm>().Single();
+                Assert.StartsWith(@"\\?\", tile.FullPath);
+
+                vm.OpenContainingFolderCommand.Execute(tile);
+                vm.OpenFolderLocationCommand.Execute(vm.FolderTree.Single());
+                Assert.True(Sta.PumpUntil(() => shown.Count == 2, Wait));
+
+                Assert.Equal([disk.Combine("Pictures", "a.jpg"), disk.Combine("Pictures")], shown);
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
 }

@@ -369,6 +369,74 @@ public class MoveRecentTests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFolderInALibraryFolderAddedInTheLongPathSpelling_IsThisLibrarys(bool recent)
+    {
+        // Review round 26, D-1 (Minor): a library folder added as the picker gives one of 260 characters or more (\\?\…,
+        // kept so) never matched a folder spelt without the prefix: one picked (spelt so since round 23) or recent (kept so,
+        // R5) asked "isn't in any of your libraries", and on Yes moved the files out of the library's rows, their tags
+        // under a spelling it never reads. Compared without the prefix; the files go in under the library's own spelling,
+        // and the history keeps the folder in the form it's read back in.
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var photos = new TempDir();
+            TestImages.Write(photos.Combine("Photos", "a.jpg"), 32, 24);
+            TestImages.Write(photos.Combine("Photos", "b.jpg"), 32, 24);
+            TestImages.Write(photos.Combine("Photos", "Trips", "t.jpg"), 32, 24);
+            var library = new LibraryService(data.Path);
+            var root = library.AddRoot(@"\\?\" + photos.Combine("Photos"), "Photos");
+            Assert.StartsWith(@"\\?\", root.Path);
+            library.IndexRoot(root);
+            library.SaveAnnotation(@"\\?\" + photos.Combine("Photos", "a.jpg"), ["beach"], "a note");
+            var store = AppPrefsStore.InMemory();
+            var questions = new List<string>();
+            var summaries = new List<string>();
+            var trips = photos.Combine("Photos", "Trips");
+            if (recent)
+                store.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, trips, DateTime.UtcNow.Ticks) });
+            var vm = new MainViewModel(library, new ThumbnailService(library))
+            {
+                Prefs = store,
+                PickMoveDestination = _ => @"\\?\" + trips,
+                ConfirmMove = q =>
+                {
+                    questions.Add(q);
+                    return true;
+                },
+                ShowMoveSummary = summaries.Add,
+            };
+            try
+            {
+                List<TileVm> Tiles() => vm.ItemsView?.Cast<object>().OfType<TileVm>().ToList() ?? [];
+                Assert.True(Sta.PumpUntil(() => vm.LoadedItemCount is not null && !vm.IsLoadingView && Tiles().Count >= 3, Wait));
+                var a = Tiles().First(t => t.FileName == "a.jpg");
+
+                if (recent)
+                    vm.MoveToFolderCommand.Execute(new MoveToChoice(a, trips));
+                else
+                    vm.MoveToCommand.Execute(a);
+                Assert.True(Sta.PumpUntil(() => !vm.IsMoving, Wait), "still moving");
+
+                Assert.Empty(questions); // a folder of this library: no question
+                Assert.True(File.Exists(Path.Combine(trips, "a.jpg")), string.Join(" | ", summaries));
+                Assert.True(library.GetAllAnnotations().ContainsKey(@"\\?\" + Path.Combine(trips, "a.jpg")),
+                    "its tags under the library's own spelling: " + string.Join(", ", library.GetAllAnnotations().Keys));
+                Assert.Equal([trips], store.Current.MoveDestinations.Select(d => d.Path)); // the form the load keeps
+                var t = Tiles().First(x => x.FileName == "t.jpg");
+                Assert.DoesNotContain(vm.MoveChoices(t), c => string.Equals(c.Path, trips, StringComparison.OrdinalIgnoreCase)); // where t.jpg is
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+
     [Fact]
     public void AFolderPickedThroughADevicesName_IsSaid_AndNotRemembered()
     {

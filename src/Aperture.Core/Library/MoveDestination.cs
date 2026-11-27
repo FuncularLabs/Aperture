@@ -80,7 +80,11 @@ public sealed record MoveDestination(MoveDestinationKind Kind, string FolderPath
             : new MoveDestination(MoveDestinationKind.NoLibrary, path);
     }
 
-    private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    // Compared without the \\?\ a long path may be spelt in (0.9.3 review round 26, D-1): a library folder added as the picker
+    // gives one of 260 characters or more keeps it, and a folder picked (spelt without it since round 23) or recent (kept
+    // without it) was in no library; the folder is then built from the library folder's own spelling, as a row's path is.
+    private static string Normalize(string path) =>
+        Path.TrimEndingDirectorySeparator(FileMoves.WithoutPrefix(Path.GetFullPath(path)));
 
     // Whether child is parent or inside it, and if so its path inside it.
     private static bool Contains(string parent, string child, out string inside)

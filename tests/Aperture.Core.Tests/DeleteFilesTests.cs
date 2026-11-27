@@ -56,7 +56,7 @@ public class DeleteFilesTests
         public List<string> Summaries { get; } = [];
         public List<long> Indexed { get; } = [];
 
-        public Fixture(bool nested = false, bool nestedSpelledOtherwise = false)
+        public Fixture(bool nested = false, bool nestedSpelledOtherwise = false, bool nestedInTheLongPathSpelling = false)
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             foreach (var name in new[] { "a.jpg", "b.jpg", "c.jpg" })
@@ -67,7 +67,8 @@ public class DeleteFilesTests
             if (nested)
             {
                 var trips = Photos.Combine("Photos", "Trips");
-                Library.IndexRoot(Library.AddRoot(nestedSpelledOtherwise ? trips.ToUpperInvariant() : trips, "Trips"));
+                Library.IndexRoot(Library.AddRoot(
+                    nestedSpelledOtherwise ? trips.ToUpperInvariant() : nestedInTheLongPathSpelling ? @"\\?\" + trips : trips, "Trips"));
             }
             Library.IndexStarting = root => Indexed.Add(root.Id);
             Vm = new MainViewModel(Library, new ThumbnailService(Library))
@@ -626,6 +627,33 @@ public class DeleteFilesTests
             f.Delete("t.jpg");
 
             Assert.Single(f.Questions);
+            Assert.Single(Assert.Single(f.Shell.Calls).Paths);
+            Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "t.jpg"), Wait));
+            Assert.False(DbRows.Has(f.Library, "t.jpg"));
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFileShownUnderTheLongPathSpellingToo_IsAskedAboutAndDeletedOnce_AndBothRowsGo(bool bothSelected)
+    {
+        // Review round 26, R N-1 (X5: "two spellings of its path"): the inner folder added as the picker gives one of 260
+        // characters or more (\\?\…, kept so): its file and the outer folder's are one, the prefix aside. Both selected, it
+        // was asked about as two files and given to Windows twice; one right-clicked, the other spelling's row and tile
+        // stayed (in a paused folder, a tile with no file, until its next run).
+        Sta.Run(() =>
+        {
+            using var f = new Fixture(nested: true, nestedInTheLongPathSpelling: true);
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Count(t => t.FileName == "t.jpg") == 2, Wait));
+            var both = f.Tiles.Where(t => t.FileName == "t.jpg").ToList();
+            Assert.Contains(both, t => t.FullPath.StartsWith(@"\\?\", StringComparison.Ordinal));
+            if (bothSelected)
+                f.Vm.SetSelectedItems(both);
+
+            f.Delete("t.jpg");
+
+            Assert.Equal("t.jpg", Assert.Single(f.Questions).OnlyName);
             Assert.Single(Assert.Single(f.Shell.Calls).Paths);
             Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "t.jpg"), Wait));
             Assert.False(DbRows.Has(f.Library, "t.jpg"));

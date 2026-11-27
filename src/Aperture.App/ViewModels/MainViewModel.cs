@@ -1231,7 +1231,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var path = tile?.FullPath ?? SelectedTile?.FullPath;
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
             return;
-        ShowInExplorer(path);
+        ShowInExplorer(FileMoves.WithoutPrefix(path)); // the shell refuses a path with \\?\ on it (review round 26, D-2)
     }
 
     // Whether it's there is read off the UI thread: a folder on a share gone away can take a while to say (test-plan
@@ -1242,7 +1242,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         var path = node.FullPath;
         if (await Task.Run(() => FolderIsThere(path)) && !_closing)
-            ShowInExplorer(path);
+            ShowInExplorer(FileMoves.WithoutPrefix(path));
     }
 
     /// <summary>Whether a folder Open containing folder shows is there (off the UI thread); a seam (a switch during it: tests).</summary>
@@ -1964,11 +1964,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// window shows for each file goes with it; the deleted leave the grid at once; what wasn't deleted is said; each
     /// affected folder that isn't watched or paused is indexed again, as after a move. Tags and notes stay.
     /// </summary>
+    // A file's path as Delete tells files apart by: without the \\?\ a long library folder is kept in (review round 26, R N-1).
+    private static string FileKey(string path) => FileMoves.WithoutPrefix(path);
+
     private async Task DeleteAsync(TileVm? tile, bool permanent)
     {
         if (_closing || IsMoving || IsDeleting)
             return;
-        var targets = ActionTargets(tile, onDisk: false); // the move's rule: checked by the delete, not here (round 1, F6)
+        // The move's rule: checked by the delete, not here (round 1, F6). One file under every spelling the window shows it by
+        // (in any case, and with the \\?\ a long library folder is kept in: review round 26, R N-1), asked about and counted
+        // once.
+        var targets = ActionTargets(tile, onDisk: false).DistinctBy(t => FileKey(t.FullPath), StringComparer.OrdinalIgnoreCase).ToList();
         if (targets.Count == 0)
             return;
         if (permanent || AskBeforeDeleting)
@@ -1980,9 +1986,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 AskBeforeDeleting = false;
         }
         // Every row the window shows for a file (two folders of the library can hold it): it goes once, they all go.
-        var rowsOf = _allRows.ToLookup(r => r.FullPath, StringComparer.OrdinalIgnoreCase);
+        var rowsOf = _allRows.ToLookup(r => FileKey(r.FullPath), StringComparer.OrdinalIgnoreCase);
         var requests = targets.Select(t => new DeleteRequest(t.FullPath,
-            [.. rowsOf[t.FullPath].Select(r => new ItemKey(r.Item.RootId, r.Item.RelPath)).DefaultIfEmpty(new ItemKey(t.Item.RootId, t.Item.RelPath))])).ToList();
+            [.. rowsOf[FileKey(t.FullPath)].Select(r => new ItemKey(r.Item.RootId, r.Item.RelPath)).DefaultIfEmpty(new ItemKey(t.Item.RootId, t.Item.RelPath))])).ToList();
 
         IsDeleting = true;
         try
@@ -1992,14 +1998,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (_closing)
                 return;
             var deleted = result.Files.Where(d => d.Outcome == DeleteOutcome.Deleted)
-                .Select(d => d.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                .Select(d => FileKey(d.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (deleted.Count > 0)
             {
                 // Out of the grid at once, from the outcomes, then read again as the library has them (a library too busy to
                 // drop their rows leaves them out of its reads until they've gone, and says so: OnDeletedRowsSettled).
-                SetRows(new LibraryContents([.. _allRows.Where(r => !deleted.Contains(r.FullPath))], _hiddenFolders), null);
+                SetRows(new LibraryContents([.. _allRows.Where(r => !deleted.Contains(FileKey(r.FullPath)))], _hiddenFolders), null);
                 RequestBuildView();
-                var affected = requests.Where(r => deleted.Contains(r.Path)).SelectMany(r => r.Rows).Select(k => k.RootId).Distinct().ToList();
+                var affected = requests.Where(r => deleted.Contains(FileKey(r.Path))).SelectMany(r => r.Rows).Select(k => k.RootId).Distinct().ToList();
                 foreach (var rootId in affected)
                     RequestRefresh(rows: true, tree: true, countRoot: rootId);
                 foreach (var rootId in affected)

@@ -4,7 +4,7 @@ namespace Aperture.Core.Library;
 
 /// <summary>
 /// Move to's recent folders (0.9.3 item 2), pure: which to offer, and the history after a move. Paths are compared as
-/// Windows names folders, case aside, and kept without a trailing separator; nothing is read from disk.
+/// Windows names folders, case aside, and kept without a trailing separator or a \\?\ prefix; nothing is read from disk.
 /// </summary>
 public static class MoveHistory
 {
@@ -56,5 +56,7 @@ public static class MoveHistory
 
     private static bool Same(string a, string b) => string.Equals(Trim(a), Trim(b), StringComparison.OrdinalIgnoreCase);
 
-    private static string Trim(string path) => Path.TrimEndingDirectorySeparator(path);
+    // Without a trailing separator, and without the \\?\ a long path may be spelt in (a library folder added so: a folder in
+    // it, recorded with it, was dropped at the next launch as not the form Aperture writes; review round 26, D-1).
+    private static string Trim(string path) => Path.TrimEndingDirectorySeparator(FileMoves.WithoutPrefix(path));
 }
