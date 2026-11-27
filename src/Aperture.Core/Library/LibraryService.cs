@@ -251,7 +251,8 @@ public sealed class LibraryService : IDisposable
     {
         // Both through the reader provider: this is read off the UI thread, and must never join a change the UI thread
         // has under way on the shared provider (a folder's removal, a tag save).
-        // A busy delete's files are left out until their rows have gone (review round 2, D-1 / R-1).
+        // A delete's files whose rows the library couldn't remove yet (busy, or failing to) are left out until their rows
+        // have gone or their files are back (review round 2, D-1 / R-1).
         var contents = Contents(WithoutKeptOut(_items.GetIncludedUnion()), HiddenFolderStore.All(_db.ReadProvider));
         ReadingContents?.Invoke(); // after the reads: a test that holds here holds rows read before whatever it does next
         return contents;
@@ -295,7 +296,7 @@ public sealed class LibraryService : IDisposable
 
     public int CountForRoot(long rootId)
     {
-        var count = _items.CountForRoot(rootId) - KeptOutCount(rootId); // a busy delete's files aren't counted
+        var count = _items.CountForRoot(rootId) - KeptOutCount(rootId); // a delete's kept-out rows aren't counted
         ReadingCount?.Invoke(rootId);
         return count;
     }
@@ -574,7 +575,7 @@ public sealed class LibraryService : IDisposable
                         try
                         {
                             deleted = WithTheirOwnFilesGone(deleted);
-                            var removal = deleted.Count == 0 ? new RowRemoval(true, []) : RemoveRows(deleted);
+                            var removal = RemoveRows(deleted); // every deleted file, with only the rows whose own file is gone (perhaps none)
                             deleted = Without(deleted, removal.Kept); // back, or out of reach: kept, not kept out
                             removed = removal.Removed;
                         }
@@ -600,8 +601,10 @@ public sealed class LibraryService : IDisposable
     internal TimeSpan DeleteBusyTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// Raised (on a pool thread) when the rows a busy delete kept have gone, or their files are back on disk: the folders
-    /// (root ids) whose rows a view should read again, and their counts. Not raised for a library shut down first.
+    /// Raised (on a pool thread) when rows a delete kept out (the library busy, or failing to remove them) have gone, or their
+    /// files are back on disk: the folders (root ids) whose rows a view should read again, and their counts. One delete can
+    /// raise it more than once, for some of its rows each time (a file found back while the rest can't go yet). Not raised
+    /// for a library shut down first.
     /// </summary>
     public event EventHandler<IReadOnlyList<long>>? DeletedRowsSettled;
 
@@ -611,8 +614,8 @@ public sealed class LibraryService : IDisposable
     /// <summary>Test seam: runs before each try at the deleted files' rows (given them), before the library is waited for.</summary>
     internal Action<IReadOnlyList<DeleteRequest>>? BeforeRemovingRows { get; set; }
 
-    // Deleted files' rows the library couldn't drop yet (busy): left out of what GetContents reads (review round 2, D-1 /
-    // R-1), until the retry settles them. Each row by itself (its folder and its path in it), not by the path asked for in
+    // Deleted files' rows the library couldn't drop yet (busy, or failing to): left out of what GetContents reads (review
+    // round 2, D-1 / R-1), until the retry settles them. One set for every delete: a delete lets out only the rows it holds. Each row by itself (its folder and its path in it), not by the path asked for in
     // any case: in a case-sensitive folder that hid a.jpg with A.jpg (review round 24, R N-1).
     private readonly object _keptOutLock = new();
     private readonly HashSet<ItemKey> _keptOut = [];
@@ -623,8 +626,8 @@ public sealed class LibraryService : IDisposable
             return _keptOut.Count == 0 ? rows : [.. rows.Where(r => !_keptOut.Contains(new ItemKey(r.Item.RootId, r.Item.RelPath)))];
     }
 
-    // How many of a folder's rows a busy delete keeps out (still in the table): its count leaves them out too (review round 3,
-    // D nit 2).
+    // How many of a folder's rows a delete keeps out (still in the table: the library busy, or failing to remove them): its
+    // count leaves them out too (review round 3, D nit 2).
     private int KeptOutCount(long rootId)
     {
         List<ItemKey> rows;
@@ -641,7 +644,7 @@ public sealed class LibraryService : IDisposable
         return Convert.ToInt32(cmd.ExecuteScalar());
     }
 
-    /// <summary>How long between tries at a busy library's rows for deleted files.</summary>
+    /// <summary>How long between tries at deleted files' rows the library couldn't remove (busy, or failing to).</summary>
     internal TimeSpan DeleteRetryDelay { get; set; } = TimeSpan.FromSeconds(2);
 
     // The deleted files' rows, kept out of what's read and tried again until the library is free (an index run holds it

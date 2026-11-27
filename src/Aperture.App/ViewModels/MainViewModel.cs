@@ -2006,7 +2006,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (deleted.Count > 0)
             {
                 // Out of the grid at once, from the outcomes, then read again as the library has them (a library too busy to
-                // drop their rows leaves them out of its reads until they've gone, and says so: OnDeletedRowsSettled).
+                // drop their rows, or failing to, leaves them out of its reads until they've gone or their files are back,
+                // and says so: OnDeletedRowsSettled).
                 SetRows(new LibraryContents([.. _allRows.Where(r => !deleted.Contains(FileKey(r.FullPath)))], _hiddenFolders), null);
                 RequestBuildView();
                 var affected = requests.Where(r => deleted.Contains(FileKey(r.Path))).SelectMany(r => r.Rows).Select(k => k.RootId).Distinct().ToList();
@@ -3822,7 +3823,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>What the library's <see cref="LibraryService.DeletedRowsSettled"/> does here, called as it calls it (tests).</summary>
     internal void DeletedRowsSettledForTests(IReadOnlyList<long> rootIds) => OnDeletedRowsSettled(null, rootIds);
 
-    // A busy delete's rows have gone, or their files are back (on a pool thread): the folders' rows and counts read again.
+    // Rows a delete kept out (the library busy, or failing to remove them) have gone, or their files are back (on a pool
+    // thread; perhaps more than once for one delete): the folders' rows and counts read again.
     private void OnDeletedRowsSettled(object? sender, IReadOnlyList<long> rootIds)
     {
         if (_closing)

@@ -352,6 +352,50 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
+    public async Task ADeletesSettling_DoesntLetOutARowAnotherDeleteKeepsOut()
+    {
+        // Review round 33, R N-1 (X5; round 3's R F6 rule, `TwoBusyDeletes_OneSettling_KeepsTheOtherOut`, for a row a try
+        // lets out): a library that can't remove the rows; delete 1 takes a.jpg and b.jpg; a.jpg, restored, is let out at a
+        // try, and deleted again (delete 2 keeps its row out). Once delete 1 can go through it settles only the rows it still
+        // holds (b.jpg's), never its first ones: a.jpg stays out until delete 2's own try.
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        Refuse(f, thumbnails: false, "CREATE TRIGGER refuse BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+        var aRow = Assert.Single(f.Request("a.jpg").Rows);
+        await f.Library.DeleteFilesAsync([f.Request("a.jpg"), f.Request("b.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+        TestImages.Write(f.Photos.Combine("a.jpg"), 32, 24); // restored
+        Assert.True(Eventually(() => f.Rows.Any(r => r.Item.FileName == "a.jpg")), "a.jpg not let out");
+
+        using var hold = new ManualResetEventSlim();
+        var aloneTries = 0;
+        f.Library.BeforeRemovingRows = files =>
+        {
+            // Delete 2's tries after its first are held (counted, not timed); delete 1's (b.jpg's) go on.
+            if (files.SelectMany(r => r.Rows).All(k => k.Equals(aRow)) && Interlocked.Increment(ref aloneTries) > 1)
+                hold.Wait(TimeSpan.FromSeconds(30));
+        };
+        try
+        {
+            var again = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            Assert.False(again.RowsRemoved);
+            Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg");
+
+            Refuse(f, thumbnails: false, "DROP TRIGGER refuse;");
+            Assert.True(Eventually(() => !DbRows.Has(f.Library, "b.jpg")), "b.jpg's row stayed");
+            Thread.Sleep(200); // delete 1's settling done
+
+            Assert.True(DbRows.Has(f.Library, "a.jpg")); // delete 2 hasn't gone through…
+            Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg"); // …so a.jpg is still out
+            Assert.Equal(1, f.Library.CountForRoot(f.Root.Id));
+        }
+        finally
+        {
+            hold.Set();
+        }
+        Assert.True(Eventually(() => !DbRows.Has(f.Library, "a.jpg")), "a.jpg's row stayed");
+    }
+
+    [Fact]
     public async Task AFileRestoredBeforeTheFirstTry_WhileAnotherDeletedFilesRowsCantGo_IsntKeptOut()
     {
         // Review round 32, R N-1: found back by the delete's own first try at the rows (the library held), whatever the other
