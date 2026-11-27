@@ -252,7 +252,7 @@ public sealed class LibraryService : IDisposable
         // Both through the reader provider: this is read off the UI thread, and must never join a change the UI thread
         // has under way on the shared provider (a folder's removal, a tag save).
         // A delete's files whose rows the library couldn't remove yet (busy, or failing to) are left out until their rows
-        // have gone or their files are back (review round 2, D-1 / R-1).
+        // have gone, or their files are back or out of reach (review round 2, D-1 / R-1; DeleteResult).
         var contents = Contents(WithoutKeptOut(_items.GetIncludedUnion()), HiddenFolderStore.All(_db.ReadProvider));
         ReadingContents?.Invoke(); // after the reads: a test that holds here holds rows read before whatever it does next
         return contents;
@@ -551,9 +551,10 @@ public sealed class LibraryService : IDisposable
     /// file. Then each deleted file's rows (of those the request names) and their thumbnails go, each only if it's still
     /// where it was read and its own file (its folder's path and its own) is still gone. A library busy past <see cref="DeleteBusyTimeout"/>,
     /// or failing to remove them otherwise (<see cref="DeleteResult.RowsRemoved"/> false; the outcomes are given either way),
-    /// keeps the rows a while: <see cref="GetContents"/> leaves them out, and
-    /// the library tries again every <see cref="DeleteRetryDelay"/> until they've gone (or the file is back on disk, its row
-    /// its own again), then says so (<see cref="DeletedRowsSettled"/>). One outcome per file, in order.
+    /// keeps the rows a while: <see cref="GetContents"/> leaves them out (every row the requests name, when the library's
+    /// folders can't be read as the delete ends), and the library tries again every <see cref="DeleteRetryDelay"/> until
+    /// they've gone (or the file is back on disk, its row its own again, or out of reach, its row kept), then says so
+    /// (<see cref="DeletedRowsSettled"/>). One outcome per file, in order.
     /// </summary>
     public Task<DeleteResult> DeleteFilesAsync(
         IReadOnlyList<DeleteRequest> files, bool permanent, IShellDelete shell, IntPtr owner, CancellationToken ct = default)
@@ -602,7 +603,7 @@ public sealed class LibraryService : IDisposable
 
     /// <summary>
     /// Raised (on a pool thread) when rows a delete kept out (the library busy, or failing to remove them) have gone, or their
-    /// files are back on disk: the folders (root ids) whose rows a view should read again, and their counts. One delete can
+    /// files are back on disk or out of reach: the folders (root ids) whose rows a view should read again, and their counts. One delete can
     /// raise it more than once, for some of its rows each time (a file found back while the rest can't go yet). Not raised
     /// for a library shut down first.
     /// </summary>
@@ -615,8 +616,9 @@ public sealed class LibraryService : IDisposable
     internal Action<IReadOnlyList<DeleteRequest>>? BeforeRemovingRows { get; set; }
 
     // Deleted files' rows the library couldn't drop yet (busy, or failing to): left out of what GetContents reads (review
-    // round 2, D-1 / R-1), until the retry settles them. One set for every delete: a delete lets out only the rows it holds. Each row by itself (its folder and its path in it), not by the path asked for in
-    // any case: in a case-sensitive folder that hid a.jpg with A.jpg (review round 24, R N-1).
+    // round 2, D-1 / R-1), until the retry settles them. One set for every delete: a delete lets out only the rows it
+    // holds. Each row by itself (its folder and its path in it), not by the path asked for in any case: in a case-sensitive
+    // folder that hid a.jpg with A.jpg (review round 24, R N-1).
     private readonly object _keptOutLock = new();
     private readonly HashSet<ItemKey> _keptOut = [];
 

@@ -362,9 +362,12 @@ public class LibraryServiceDeleteTests
         f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
         Refuse(f, thumbnails: false, "CREATE TRIGGER refuse BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refused'); END;");
         var aRow = Assert.Single(f.Request("a.jpg").Rows);
+        var settled = 0; // raised after the rows are let out (review round 34: counted, not timed)
+        f.Library.DeletedRowsSettled += (_, _) => Interlocked.Increment(ref settled);
         await f.Library.DeleteFilesAsync([f.Request("a.jpg"), f.Request("b.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
         TestImages.Write(f.Photos.Combine("a.jpg"), 32, 24); // restored
-        Assert.True(Eventually(() => f.Rows.Any(r => r.Item.FileName == "a.jpg")), "a.jpg not let out");
+        Assert.True(Eventually(() => Volatile.Read(ref settled) == 1), "a.jpg's settling not said");
+        Assert.Contains(f.Rows, r => r.Item.FileName == "a.jpg"); // let out
 
         using var hold = new ManualResetEventSlim();
         var aloneTries = 0;
@@ -381,8 +384,8 @@ public class LibraryServiceDeleteTests
             Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg");
 
             Refuse(f, thumbnails: false, "DROP TRIGGER refuse;");
-            Assert.True(Eventually(() => !DbRows.Has(f.Library, "b.jpg")), "b.jpg's row stayed");
-            Thread.Sleep(200); // delete 1's settling done
+            Assert.True(Eventually(() => Volatile.Read(ref settled) == 2), "delete 1's settling not said"); // its try went through
+            Assert.False(DbRows.Has(f.Library, "b.jpg"));
 
             Assert.True(DbRows.Has(f.Library, "a.jpg")); // delete 2 hasn't gone through…
             Assert.DoesNotContain(f.Rows, r => r.Item.FileName == "a.jpg"); // …so a.jpg is still out
@@ -393,6 +396,40 @@ public class LibraryServiceDeleteTests
             hold.Set();
         }
         Assert.True(Eventually(() => !DbRows.Has(f.Library, "a.jpg")), "a.jpg's row stayed");
+    }
+
+    [Fact]
+    public async Task AKeptOutRowFoundOutOfReach_WhileTheRowsCantGo_IsLetOut()
+    {
+        // Review round 34, D N-1 (X5: one that can't be looked at "isn't gone… keeps its tile and row"; revision 35: a try gives
+        // back the rows found not gone, back or out of reach, whatever the rest's removal does): a library that can't remove
+        // the rows; a.jpg and b.jpg deleted, both kept out; a.jpg's drive then goes. The next try lets a.jpg out (its row
+        // kept, shown and counted), while b.jpg's, gone, stays out.
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var settled = 0;
+        f.Library.DeletedRowsSettled += (_, _) => Interlocked.Increment(ref settled);
+        Refuse(f, thumbnails: false, "CREATE TRIGGER refuse BEFORE DELETE ON items BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+        var aPath = f.Photos.Combine("a.jpg");
+        var away = false;
+        f.Library.ReadAttributes = p =>
+        {
+            if (Volatile.Read(ref away) && string.Equals(p, aPath, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The device is not ready.");
+            return File.GetAttributes(p);
+        };
+
+        var result = await f.Library.DeleteFilesAsync([f.Request("b.jpg"), f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+        Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.Deleted], result.Files.Select(d => d.Outcome));
+        Assert.Equal(["c.jpg"], f.Rows.Select(r => r.Item.FileName));
+        Volatile.Write(ref away, true); // a.jpg's drive goes
+
+        Assert.True(Eventually(() => Volatile.Read(ref settled) == 1), "a.jpg's settling not said");
+        Assert.Equal(["a.jpg", "c.jpg"], f.Rows.Select(r => r.Item.FileName).Order());
+        Assert.Equal(2, f.Library.CountForRoot(f.Root.Id));
+        Assert.True(DbRows.Has(f.Library, "a.jpg")); // kept: not known gone
+        Assert.False(File.Exists(aPath));
+        Assert.True(DbRows.Has(f.Library, "b.jpg")); // b.jpg's still can't go…
     }
 
     [Fact]
