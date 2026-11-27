@@ -6,8 +6,9 @@ namespace Aperture.Core.Tests;
 
 /// <summary>
 /// The library's delete (0.9.3 item 3, X5 and X8): the files go through the deleter it's given (a fake here, deleting
-/// for real or refusing as a test says; never the Recycle Bin), then the deleted files' rows and thumbnails go, waiting
-/// out a busy library only so long; it's tracked as a move is, so a switch or exit waits for it.
+/// for real or refusing as a test says, or Windows' own in permanent mode on the test's temporary files: the
+/// case-sensitive folder tests; never the Recycle Bin), then the deleted files' rows and thumbnails go, waiting out a busy
+/// library only so long; it's tracked as a move is, so a switch or exit waits for it.
 /// </summary>
 public class LibraryServiceDeleteTests
 {
@@ -396,6 +397,43 @@ public class LibraryServiceDeleteTests
             hold.Set();
         }
         Assert.True(Eventually(() => !DbRows.Has(f.Library, "a.jpg")), "a.jpg's row stayed");
+    }
+
+    [Fact]
+    public async Task ADeleteWhoseLibraryFoldersCantBeRead_KeepsOutOnlyTheDeletedFilesRows()
+    {
+        // Review round 35, R N-1 (lens R's probe): when the library's folders can't be read as the delete ends, every row of
+        // the deleted files is kept out, unlooked at; a file Windows didn't delete (in use) keeps its rows shown and counted.
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        using var hold = new ManualResetEventSlim();
+        f.Library.BeforeRemovingRows = _ => hold.Wait(TimeSpan.FromSeconds(30)); // the tries wait for the reads below
+        var shell = new FakeShell();
+        shell.Busy.Add(f.Photos.Combine("b.jpg"));
+        DeleteRequest[] requests = [f.Request("a.jpg"), f.Request("b.jpg")];
+        DeleteResult result;
+        Refuse(f, thumbnails: false, "ALTER TABLE roots RENAME TO roots_away;");
+        try
+        {
+            result = await f.Library.DeleteFilesAsync(requests, permanent: true, shell, IntPtr.Zero);
+        }
+        finally
+        {
+            Refuse(f, thumbnails: false, "ALTER TABLE roots_away RENAME TO roots;");
+        }
+        try
+        {
+            Assert.Equal([DeleteOutcome.Deleted, DeleteOutcome.InUse], result.Files.Select(d => d.Outcome));
+            Assert.False(result.RowsRemoved);
+            Assert.Equal(["b.jpg", "c.jpg"], f.Rows.Select(r => r.Item.FileName).Order()); // a.jpg's kept out, b.jpg's not
+            Assert.Equal(2, f.Library.CountForRoot(f.Root.Id));
+        }
+        finally
+        {
+            hold.Set();
+        }
+        Assert.True(Eventually(() => !DbRows.Has(f.Library, "a.jpg")), "a.jpg's row stayed");
+        Assert.True(DbRows.Has(f.Library, "b.jpg"));
     }
 
     [Fact]
@@ -981,6 +1019,39 @@ public class LibraryServiceDeleteTests
         await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
 
         await f.Library.ShutdownAsync().WaitAsync(TimeSpan.FromSeconds(10)); // waits for at most the attempt under way
+    }
+
+    // Waits on the token it's given, as Windows' delete stops before its next file once it's cancelled (PreDeleteItem).
+    private sealed class StopShell(ManualResetEventSlim entered) : IShellDelete
+    {
+        public bool SawStop { get; private set; }
+
+        public ShellDeleteRun Delete(IReadOnlyList<string> paths, bool recycle, IntPtr owner, CancellationToken ct)
+        {
+            entered.Set();
+            SawStop = ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(10));
+            return new ShellDeleteRun([.. paths.Select(p => new ShellItemResult(p, null, Stopped: SawStop))], Aborted: SawStop);
+        }
+    }
+
+    [Fact]
+    public async Task AShutdown_TellsWindowsDeleteToStop()
+    {
+        // Review round 35, D N-2 (X8: "a library switch or exit waits for it; Windows' delete is told to stop before its next
+        // file, so the wait is at most one file's"; lens D's probe): the library's shutdown reaches the deleter's token, not
+        // only the caller's.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        using var entered = new ManualResetEventSlim();
+        var shell = new StopShell(entered);
+
+        var deleting = f.Library.DeleteFilesAsync([f.Request("a.jpg"), f.Request("b.jpg")], permanent: true, shell, IntPtr.Zero);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+        await f.Library.ShutdownAsync().WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.True(shell.SawStop, "the shutdown didn't tell Windows' delete to stop");
+        Assert.All((await deleting).Files, d => Assert.Equal(DeleteOutcome.Stopped, d.Outcome));
+        Assert.True(File.Exists(f.Photos.Combine("a.jpg")));
+        Assert.True(File.Exists(f.Photos.Combine("b.jpg")));
     }
 
     [Fact]

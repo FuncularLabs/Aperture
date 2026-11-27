@@ -251,8 +251,8 @@ public sealed class LibraryService : IDisposable
     {
         // Both through the reader provider: this is read off the UI thread, and must never join a change the UI thread
         // has under way on the shared provider (a folder's removal, a tag save).
-        // A delete's files whose rows the library couldn't remove yet (busy, or failing to) are left out until their rows
-        // have gone, or their files are back or out of reach (review round 2, D-1 / R-1; DeleteResult).
+        // Rows a delete keeps out for a while (the library busy, or failing to remove them: DeleteFilesAsync says which, and
+        // until when) are left out (review round 2, D-1 / R-1).
         var contents = Contents(WithoutKeptOut(_items.GetIncludedUnion()), HiddenFolderStore.All(_db.ReadProvider));
         ReadingContents?.Invoke(); // after the reads: a test that holds here holds rows read before whatever it does next
         return contents;
@@ -548,13 +548,16 @@ public sealed class LibraryService : IDisposable
     /// <summary>
     /// Deletes the files (to the Recycle Bin unless <paramref name="permanent"/>) through <paramref name="shell"/>, on a pool
     /// thread, tracked as a move is: a switch or exit waits for it, and its token (or the shutdown) stops it before the next
-    /// file. Then each deleted file's rows (of those the request names) and their thumbnails go, each only if it's still
-    /// where it was read and its own file (its folder's path and its own) is still gone. A library busy past <see cref="DeleteBusyTimeout"/>,
-    /// or failing to remove them otherwise (<see cref="DeleteResult.RowsRemoved"/> false; the outcomes are given either way),
-    /// keeps the rows a while: <see cref="GetContents"/> leaves them out (every row the requests name, when the library's
-    /// folders can't be read as the delete ends), and the library tries again every <see cref="DeleteRetryDelay"/> until
-    /// they've gone (or the file is back on disk, its row its own again, or out of reach, its row kept), then says so
-    /// (<see cref="DeletedRowsSettled"/>). One outcome per file, in order.
+    /// file. Then the library removes the deleted files' rows (of those each request names) and their thumbnails, each row
+    /// only if it's still where it was read and its own file (its folder's path and its own) is gone. Which rows: those
+    /// whose own file the delete finds gone after Windows' delete (every row of the deleted files, when the library's folders
+    /// can't be read then). Each try at them, once it holds the library, looks at each row's own file again: a row whose file
+    /// is back on disk (its row its own again) or out of reach (its row kept) isn't removed, and isn't kept out (let out at
+    /// that try, if it was). A library busy past <see cref="DeleteBusyTimeout"/>, or failing to remove the rows otherwise
+    /// (<see cref="DeleteResult.RowsRemoved"/> false; the outcomes are given either way), keeps the rest out of what it
+    /// reads (<see cref="GetContents"/>, the folders' counts) and tries again every <see cref="DeleteRetryDelay"/> while
+    /// it's open: each try that settles rows (lets them out, or removes them) says so (<see cref="DeletedRowsSettled"/>),
+    /// and one that goes through ends the tries. One outcome per file, in order.
     /// </summary>
     public Task<DeleteResult> DeleteFilesAsync(
         IReadOnlyList<DeleteRequest> files, bool permanent, IShellDelete shell, IntPtr owner, CancellationToken ct = default)

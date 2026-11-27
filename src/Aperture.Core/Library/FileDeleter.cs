@@ -48,10 +48,8 @@ public sealed record DeleteRequest(string Path, IReadOnlyList<ItemKey> Rows);
 
 /// <summary>
 /// A delete's outcomes, one per file in order; <see cref="RowsRemoved"/> false when the library stayed busy, or failed to
-/// remove the rows otherwise: the deleted files' rows found gone (every row they name, when the library's folders can't be
-/// read) are kept out of what it reads until they've gone, or their files are back or out of reach, read at a try that
-/// holds the library (it tries again; LibraryService.DeletedRowsSettled). A row whose file is back, or out of reach, as
-/// the delete ends isn't kept out.
+/// remove the deleted files' rows otherwise: some of them may then be kept out of what it reads for a while
+/// (LibraryService.DeleteFilesAsync says which, and until when).
 /// </summary>
 public sealed record DeleteResult(IReadOnlyList<FileDelete> Files, bool RowsRemoved);
 
