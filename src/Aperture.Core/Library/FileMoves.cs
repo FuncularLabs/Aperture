@@ -343,6 +343,40 @@ public sealed class FileMoves(ApertureDatabase database)
         return length is > 0 and < 32_768 ? WithoutPrefix(new string(buffer, 0, (int)length)) : path;
     }
 
+    /// <summary>
+    /// The spelling a library keeps a folder's or a file's path in (0.9.3 review rounds 27–28): without the \\?\ the shell
+    /// gives a long one with, so one path has one spelling at rest; unless Windows' path calls would read it as another
+    /// without the prefix (a last name ending in a dot or a space, an earlier one in one dot, a "." or "..", a device's name:
+    /// "Trips." is read as "Trips", beside which a twin may stand), which keeps it, as written. Told by its text, and
+    /// Windows' reading of each name alone at a drive's root (text, but for a ~ in it, a look on C: for its long name).
+    /// </summary>
+    public static string KeptSpelling(string path)
+    {
+        var plain = WithoutPrefix(path);
+        return plain.Length != path.Length && ReadsAsWritten(plain) ? plain : path;
+    }
+
+    // Whether Windows' path calls read a drive's or a share's path as written: each name below its root not "." or "..";
+    // the last not ending in a dot or a space; one before it not ending in one dot after anything but a dot (as a recent
+    // folder's names are told: AppPrefsStore); none a device's name, read alone at C:\ (a device is read by its name, at
+    // any drive's root; a share's names are never read so, and refusing one there only keeps the prefix).
+    private static bool ReadsAsWritten(string path)
+    {
+        var root = Path.GetPathRoot(path) ?? "";
+        var names = path[root.Length..].Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < names.Length; i++)
+        {
+            var name = names[i];
+            if (name is "." or "..")
+                return false;
+            if (i == names.Length - 1 ? name[^1] is '.' or ' ' : name[^1] == '.' && name[^2] != '.')
+                return false;
+            if (!IsReadOnItsDrive(@"C:\", name))
+                return false;
+        }
+        return true;
+    }
+
     // A drive's or a share's path without the \\?\ (or \\?\UNC\) that takes it as written; any other path as it is.
     public static string WithoutPrefix(string path)
     {

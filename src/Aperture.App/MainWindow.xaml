@@ -955,7 +955,7 @@
                         <TreeView.ItemTemplate>
                             <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                                 <!-- 0.9.3 item 7: hovering a folder shows where it is (its boxes keep their own tooltips). -->
-                                <StackPanel Orientation="Horizontal" Margin="0,2" ToolTip="{Binding FullPath}">
+                                <StackPanel Orientation="Horizontal" Margin="0,2" ToolTip="{Binding ToolTipPath}">
                                     <CheckBox IsChecked="{Binding Root.IsIncluded, Mode=TwoWay}" VerticalAlignment="Center"
                                               Margin="0,0,6,0" ToolTip="Include this folder"
                                               Focusable="False" IsTabStop="False"

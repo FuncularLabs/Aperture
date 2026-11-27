@@ -73,7 +73,7 @@ public class ContextMenuTests
             var window = new MainWindow();
             var (row, _) = FolderRow(window, Node(isRoot: false));
 
-            Assert.Equal("FullPath", PathOf(row, FrameworkElement.ToolTipProperty));
+            Assert.Equal("ToolTipPath", PathOf(row, FrameworkElement.ToolTipProperty)); // without a \\?\ (review round 28)
             Assert.Equal(@"C:\Photos\Trips", row.ToolTip);
             window.Close();
         });

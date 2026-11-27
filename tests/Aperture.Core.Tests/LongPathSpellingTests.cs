@@ -10,9 +10,11 @@ namespace Aperture.Core.Tests;
 
 /// <summary>
 /// A library folder of 260 characters or more as the shell gives one in Aperture.exe, which isn't long-path aware:
-/// <c>\\?\D:\…</c> (0.9.3 review rounds 25–27). Added since revision 30, it's kept without the prefix; one kept with it
-/// (added before) is read without it by every reader that compares or hands on its path. A delete here goes to a fake
-/// shell that deletes only below the test's own folder; nothing reaches the Recycle Bin.
+/// <c>\\?\D:\…</c> (0.9.3 review rounds 25–28). Added since revision 30, it's kept without the prefix where that reads as
+/// written (revision 31), and a library made before keeps its folders and tags so as it opens; one kept with it (a name
+/// that needs it) is read without it by the batch's readers: Move to, Delete, Open containing folder, the labels and the
+/// tooltip (0.9.2's Cut, Copy, Open with and Copy full path hand it on as kept). A delete here goes to a fake shell that
+/// deletes only below the test's own folder; nothing reaches the Recycle Bin.
 /// </summary>
 public class LongPathSpellingTests
 {
@@ -56,6 +58,190 @@ public class LongPathSpellingTests
 
         Assert.Equal(folder, Assert.Single(added).Path);
         Assert.Empty(again);
+    }
+
+    [Theory]
+    [InlineData(@"\\?\C:\Photos\Trips", @"C:\Photos\Trips")]
+    [InlineData(@"\\?\UNC\nas\photos\Trips", @"\\nas\photos\Trips")]
+    [InlineData(@"\\?\UNC\nas.\photos.\Trips", @"\\nas.\photos.\Trips")] // a server's and a share's names are read as written
+    [InlineData(@"\\?\C:\Photos\Trips..\a.jpg", @"C:\Photos\Trips..\a.jpg")]
+    [InlineData(@"\\?\C:\Photos\Trips \a.jpg", @"C:\Photos\Trips \a.jpg")]
+    [InlineData(@"\\?\C:\Photos\2019~2020\a.jpg", @"C:\Photos\2019~2020\a.jpg")]
+    [InlineData(@"C:\Photos\Trips", @"C:\Photos\Trips")]
+    [InlineData(@"\\?\C:\Photos\Trips.", @"\\?\C:\Photos\Trips.")] // read as Trips without it: kept as written
+    [InlineData(@"\\?\C:\Photos\Trips ", @"\\?\C:\Photos\Trips ")]
+    [InlineData(@"\\?\C:\Photos\Trips.\a.jpg", @"\\?\C:\Photos\Trips.\a.jpg")]
+    [InlineData(@"\\?\C:\Photos\.\a.jpg", @"\\?\C:\Photos\.\a.jpg")]
+    [InlineData(@"\\?\C:\Photos\..\a.jpg", @"\\?\C:\Photos\..\a.jpg")]
+    [InlineData(@"\\?\C:\Photos\NUL", @"\\?\C:\Photos\NUL")] // a device's name
+    [InlineData(@"\\?\C:\Photos\NUL\a.jpg", @"\\?\C:\Photos\NUL\a.jpg")]
+    [InlineData(@"\\?\GLOBALROOT\Device\x", @"\\?\GLOBALROOT\Device\x")]
+    public void APathIsKept_WithoutThePrefix_WhereItReadsAsWritten(string path, string kept)
+    {
+        // Review round 28, D-1 / R N-1 [×2]: without the prefix Windows' path calls read a last name's trailing dot or space
+        // away ("Trips." is "Trips", beside which a twin may stand), an earlier name's one dot, a device's name; such a path
+        // keeps it, as written. Told by its text (and Windows' text-only reading of a name at a drive's root).
+        Assert.Equal(kept, FileMoves.KeptSpelling(path));
+    }
+
+    [Theory]
+    [InlineData("Trips.", true)]
+    [InlineData("Trips.", false)]
+    [InlineData("Trips ", true)]
+    [InlineData("Trips ", false)]
+    public void AFolderPickedWithThePrefix_WhoseNameWindowsReadsAsAnother_IsAddedAsWritten_AndIndexesItsOwnFiles(string odd, bool besideATwin)
+    {
+        // Review round 28, D-1 / R N-1 [×2] (fix-introduced): revision 30 took the prefix off every folder added; "Trips."
+        // without it is read as "Trips": beside a twin, the twin's files were indexed as its; alone, nothing was added and
+        // nothing said. 0.9.2 kept it as written, and so does this.
+        using var data = new TempDir();
+        using var disk = new TempDir();
+        var folder = disk.Combine(odd);
+        Directory.CreateDirectory(@"\\?\" + folder);
+        TestImages.Write(@"\\?\" + Path.Combine(folder, "real.jpg"), 32, 24);
+        if (besideATwin)
+            TestImages.Write(disk.Combine("Trips", "twin.jpg"), 32, 24);
+        var library = new LibraryService(data.Path);
+        try
+        {
+            var plan = Assert.Single(FolderAdditions.Plan([@"\\?\" + folder], [], _ => true));
+            Assert.Equal(@"\\?\" + folder, plan.Path);
+            Assert.Equal(odd, plan.Alias);
+            var root = library.AddRoot(plan.Path, plan.Alias);
+            Assert.Equal(@"\\?\" + folder, root.Path);
+            library.IndexRoot(root);
+
+            Assert.Equal(["real.jpg"], library.GetUnion().Where(r => r.Item.RootId == root.Id).Select(r => r.Item.FileName));
+        }
+        finally
+        {
+            library.ShutdownAsync().GetAwaiter().GetResult();
+            Directory.Delete(@"\\?\" + folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ALibraryFolderAndTagsKeptWithThePrefix_AreKeptWithoutIt_OnceTheLibraryOpens()
+    {
+        // Review round 28, R F-1 (Minor): a library folder kept with \\?\ before 0.9.3 keeps its tags under that spelling;
+        // added again now (without it), or a folder inside it added, or a file moved below it then added, read none of them.
+        // As a library opens, its folders and tags kept with the prefix are kept without it where that reads as written
+        // (KeptSpelling): one spelling at rest. Two keys of one file: the newer is kept. A folder whose other spelling the
+        // library already has is left as it is; so is one that reads as another without the prefix.
+        using var data = new TempDir();
+        using var disk = new TempDir();
+        var photos = disk.Combine("Photos");
+        var both = disk.Combine("Both");
+        var odd = disk.Combine("Trips.");
+        Directory.CreateDirectory(photos);
+        Directory.CreateDirectory(both);
+        Directory.CreateDirectory(@"\\?\" + odd);
+        try
+        {
+            var first = new LibraryService(data.Path);
+            try
+            {
+                RootsKeptWithThePrefix.Add(first, photos, "Photos");
+                RootsKeptWithThePrefix.Add(first, both, "Both");
+                first.AddRoot(both, "Both too");
+                RootsKeptWithThePrefix.Add(first, odd, "Trips.");
+                first.SaveAnnotation(@"\\?\" + Path.Combine(photos, "a.jpg"), ["a"], "");
+                first.SaveAnnotation(Path.Combine(photos, "b.jpg"), ["b-plain-older"], "");
+                Thread.Sleep(20);
+                first.SaveAnnotation(@"\\?\" + Path.Combine(photos, "b.jpg"), ["b-prefixed-newer"], "");
+                first.SaveAnnotation(@"\\?\" + Path.Combine(photos, "c.jpg"), ["c-prefixed-older"], "");
+                Thread.Sleep(20);
+                first.SaveAnnotation(Path.Combine(photos, "c.jpg"), ["c-plain-newer"], "");
+                first.SaveAnnotation(@"\\?\" + Path.Combine(odd, "d.jpg"), ["d"], "");
+            }
+            finally
+            {
+                first.ShutdownAsync().GetAwaiter().GetResult();
+                first.Dispose();
+            }
+
+            var again = new LibraryService(data.Path);
+            try
+            {
+                var roots = again.GetRoots().Select(r => r.Path).ToList();
+                Assert.Contains(photos, roots);
+                Assert.Contains(@"\\?\" + both, roots); // its other spelling is another of the library's folders: left
+                Assert.Contains(both, roots);
+                Assert.Contains(@"\\?\" + odd, roots); // "Trips." without the prefix is Trips: kept as written
+                var tags = again.GetAllAnnotations();
+                Assert.Equal(["a"], tags[Path.Combine(photos, "a.jpg")].Tags);
+                Assert.Equal(["b-prefixed-newer"], tags[Path.Combine(photos, "b.jpg")].Tags);
+                Assert.Equal(["c-plain-newer"], tags[Path.Combine(photos, "c.jpg")].Tags);
+                Assert.Equal(["d"], tags[@"\\?\" + Path.Combine(odd, "d.jpg")].Tags);
+                Assert.DoesNotContain(tags.Keys, k => k.StartsWith(@"\\?\", StringComparison.Ordinal) && !k.Contains("Trips."));
+            }
+            finally
+            {
+                again.ShutdownAsync().GetAwaiter().GetResult();
+                again.Dispose();
+            }
+        }
+        finally
+        {
+            Directory.Delete(@"\\?\" + odd, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)] // the folder removed, then added again (Add folder's picker gives it with \\?\)
+    [InlineData(true)] // a folder inside it added as a folder of its own
+    public void ALibraryFolderKeptWithThePrefixBefore_ShowsItsTags_OnceAddedAgainTheNewWay(bool nested)
+    {
+        // Review round 28, R F-1: lens R's cases (a) and (b), with the library opened again first, as one made before 0.9.3
+        // is: its tags show on the new folder's tiles.
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var disk = new TempDir();
+            TestImages.Write(disk.Combine("Photos", "Trips", "a.jpg"), 32, 24);
+            TestImages.Write(disk.Combine("Photos", "b.jpg"), 32, 24);
+            var tagged = nested ? "a.jpg" : "b.jpg";
+            var before = new LibraryService(data.Path);
+            try
+            {
+                before.IndexRoot(RootsKeptWithThePrefix.Add(before, disk.Combine("Photos"), "Photos"));
+                before.SaveAnnotation(@"\\?\" + (nested ? disk.Combine("Photos", "Trips", "a.jpg") : disk.Combine("Photos", "b.jpg")), ["beach"], "a note");
+            }
+            finally
+            {
+                before.ShutdownAsync().GetAwaiter().GetResult();
+                before.Dispose();
+            }
+            var library = new LibraryService(data.Path);
+            var vm = new MainViewModel(library, new ThumbnailService(library)) { AskIncludeSubfolders = _ => true };
+            try
+            {
+                List<TileVm> Tiles() => vm.ItemsView?.Cast<object>().OfType<TileVm>().ToList() ?? [];
+                Assert.True(Sta.PumpUntil(() => vm.LoadedItemCount is not null && !vm.IsLoadingView && Tiles().Any(x => x.FileName == "a.jpg"), Wait));
+                var pick = nested ? disk.Combine("Photos", "Trips") : disk.Combine("Photos");
+                if (!nested)
+                {
+                    vm.RemoveRootCommand.Execute(vm.Roots.Single());
+                    Assert.True(Sta.PumpUntil(() => vm.Roots.Count == 0 && !Tiles().Any(), TimeSpan.FromSeconds(10)), "not removed");
+                }
+                vm.AddFolders([@"\\?\" + pick]);
+                Assert.True(Sta.PumpUntil(() => vm.Roots.Count == (nested ? 2 : 1), TimeSpan.FromSeconds(10)), "not added");
+                var added = vm.Roots.Last();
+                if (nested)
+                    vm.NavigateToNode(vm.FolderTree.Single(n => n.RootId == added.Id));
+                TileVm? Tagged() => Tiles().FirstOrDefault(t => t.FileName == tagged && t.Item.RootId == added.Id);
+                Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView && Tagged() is not null, Wait), "no tile of " + tagged);
+
+                Assert.True(Sta.PumpUntil(() => Tagged()!.HasTags, TimeSpan.FromSeconds(3)),
+                    "tile " + Tagged()!.FullPath + "; tags under: " + string.Join(" | ", library.GetAllAnnotations().Keys));
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
     }
 
     [Fact]

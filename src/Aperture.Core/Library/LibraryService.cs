@@ -99,6 +99,7 @@ public sealed class LibraryService : IDisposable
             _annotations = new AnnotationStore(_db);
             _hidden = new HiddenFolderStore(_db);
             _annotations.EnsureHyphenated(); // migrate legacy "multi word" tags to "multi-word"
+            KeepPathsInTheirSpellingAtRest();
             _transfer = new Annotations.AnnotationTransfer(_annotations, _roots);
             _indexer = new Indexer(_db, _thumbnailGen, new MetadataReader());
             Settings = new SettingsService(dataDir);
@@ -188,15 +189,90 @@ public sealed class LibraryService : IDisposable
 
     public List<Root> GetRoots() => _roots.GetAll();
 
+    // One spelling of a path at rest (0.9.3 review round 28, R F-1): a library folder and the tags kept with the \\?\ the
+    // shell gives a long one with (Add folder before 0.9.3 kept it) are kept without it where that reads as written
+    // (FileMoves.KeptSpelling), so a folder added again now, or one inside it, reads their tags. Once, as the library
+    // opens; only the rows that start with the prefix are read. Two tag rows of one file: the newer is kept. A folder whose
+    // other spelling the library already has is left as it is (every reader compares paths without the prefix), and so is
+    // everything when the library can't be written now: it's tried again at the next open.
+    private void KeepPathsInTheirSpellingAtRest()
+    {
+        const string prefixed = @"substr(path, 1, 4) = '\\?\'";
+        try
+        {
+            using var conn = _db.OpenMetadata();
+            using var tx = conn.BeginTransaction(deferred: false);
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+
+            cmd.CommandText = $"SELECT id, path FROM roots WHERE {prefixed};";
+            var roots = new List<(long Id, string Path)>();
+            using (var reader = cmd.ExecuteReader())
+                while (reader.Read())
+                    roots.Add((reader.GetInt64(0), reader.GetString(1)));
+            foreach (var (id, path) in roots)
+            {
+                var kept = FileMoves.KeptSpelling(path);
+                if (kept == path)
+                    continue;
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("@kept", kept);
+                cmd.Parameters.AddWithValue("@id", id);
+                cmd.CommandText = "SELECT COUNT(*) FROM roots WHERE path = @kept COLLATE NOCASE AND id <> @id;";
+                if (Convert.ToInt64(cmd.ExecuteScalar()) > 0)
+                    continue; // its other spelling is another of the library's folders
+                cmd.CommandText = "UPDATE roots SET path = @kept WHERE id = @id;";
+                cmd.ExecuteNonQuery();
+            }
+
+            cmd.Parameters.Clear();
+            cmd.CommandText = $"SELECT path, updated_ticks FROM annotations WHERE {prefixed};";
+            var tags = new List<(string Path, long Ticks)>();
+            using (var reader = cmd.ExecuteReader())
+                while (reader.Read())
+                    tags.Add((reader.GetString(0), reader.GetInt64(1)));
+            foreach (var (path, ticks) in tags)
+            {
+                var kept = FileMoves.KeptSpelling(path);
+                if (kept == path)
+                    continue;
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("@kept", kept);
+                cmd.Parameters.AddWithValue("@path", path);
+                cmd.CommandText = "SELECT updated_ticks FROM annotations WHERE path = @kept;";
+                var other = cmd.ExecuteScalar();
+                if (other is not null && Convert.ToInt64(other) >= ticks)
+                {
+                    cmd.CommandText = "DELETE FROM annotations WHERE path = @path;"; // the plain one is the newer
+                    cmd.ExecuteNonQuery();
+                    continue;
+                }
+                if (other is not null)
+                {
+                    cmd.CommandText = "DELETE FROM annotations WHERE path = @kept;"; // the prefixed one is the newer
+                    cmd.ExecuteNonQuery();
+                }
+                cmd.CommandText = "UPDATE annotations SET path = @kept WHERE path = @path;";
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Busy, locked or read-only: left as it is, and tried again at the next open.
+        }
+    }
+
     /// <summary>
-    /// Adds a folder, kept as its full path without the <c>\\?\</c> the shell gives a long one with in a process that isn't
-    /// long-path aware (Aperture.exe): one spelling of it everywhere (0.9.3 review round 27, R-1; .NET's path calls and the
-    /// shell read a long path without it). A folder kept with it before is read without it where its path is compared.
+    /// Adds a folder, kept as its full path in the spelling a library keeps paths in (<see cref="FileMoves.KeptSpelling"/>):
+    /// without the <c>\\?\</c> the shell gives a long one with in a process that isn't long-path aware (Aperture.exe), so
+    /// one spelling of it at rest (0.9.3 review round 27, R-1; .NET's path calls and the shell read a long path without
+    /// it), unless without it Windows reads it as another ("Trips.": review round 28), which keeps it as written.
     /// </summary>
     public Root AddRoot(string path, string alias, bool recursive = true) =>
         _roots.Add(new Root
         {
-            Path = FileMoves.WithoutPrefix(Path.GetFullPath(path)),
+            Path = FileMoves.KeptSpelling(Path.GetFullPath(path)),
             Alias = alias,
             Recursive = recursive,
             AddedUtc = DateTime.UtcNow,

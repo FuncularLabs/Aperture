@@ -7,8 +7,38 @@ namespace Aperture.Core.Tests;
 /// Unit tests for the brightness helper that drives blackness-aware video frame selection.
 /// (The ffmpeg extraction itself is integration-only and verified against real clips.)
 /// </summary>
+/// <summary>Runs only where ffmpeg is found (REEL_FFMPEG, PATH, or beside the app): it isn't shipped.</summary>
+public sealed class FfmpegFactAttribute : FactAttribute
+{
+    public FfmpegFactAttribute()
+    {
+        if (!VideoFrameExtractor.IsAvailable)
+            Skip = "Needs ffmpeg (REEL_FFMPEG or on PATH).";
+    }
+}
+
 public class VideoFrameExtractorTests
 {
+    [FfmpegFact]
+    public void AVideoAtAPathOf260OrMore_GivesAFrame()
+    {
+        // Review round 28, D-2: ffmpeg (a process of its own, not long-path aware) opens no path of 260 characters or more
+        // without \\?\; a library folder kept without it (revision 30) lost its videos' frames. It's given the \\?\ form.
+        using var dir = new Support.TempDir();
+        var deep = dir.Combine(new string('v', 120), new string('w', 120));
+        Directory.CreateDirectory(deep);
+        var clip = Path.Combine(deep, "clip.mp4");
+        var root = AppContext.BaseDirectory;
+        while (root is not null && !File.Exists(Path.Combine(root, "Aperture.slnx")))
+            root = Path.GetDirectoryName(root);
+        File.Copy(Path.Combine(root!, "sample", "2024-06-12 17.12.00.mp4"), clip);
+        Assert.True(clip.Length > 260);
+
+        using var frame = VideoFrameExtractor.Extract(clip, 64);
+
+        Assert.NotNull(frame);
+    }
+
     [Fact]
     public void MeanLuma_Black_IsZero()
     {

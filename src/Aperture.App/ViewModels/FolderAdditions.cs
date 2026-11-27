@@ -16,6 +16,7 @@ public static class FolderAdditions
     public static IReadOnlyList<FolderToAdd> Plan(
         IEnumerable<string> chosen, IEnumerable<string> alreadyAdded, Func<IReadOnlyList<string>, bool?> askIncludeSubfolders)
     {
+        // Each in the spelling it's kept in (Full): one folder in either spelling is one string.
         var taken = new HashSet<string>(alreadyAdded.Select(Full), StringComparer.OrdinalIgnoreCase);
         var folders = new List<string>();
         foreach (var path in chosen)
@@ -36,10 +37,10 @@ public static class FolderAdditions
         return string.IsNullOrWhiteSpace(name) ? path : name;
     }
 
-    // Full path without a trailing separator (a drive root keeps its own: "C:\"), and without the \\?\ the picker (the shell)
-    // gives a long folder with in Aperture.exe, as Move to takes its own pick: a folder kept with it was another spelling
-    // of the folder everywhere else (0.9.3 review rounds 25–27; round 27, D-2: tags moved into it, kept without, went
-    // unread once it was added).
+    // Full path without a trailing separator (a drive root keeps its own: "C:\"), in the spelling a library keeps it in:
+    // without the \\?\ the picker (the shell) gives a long folder with in Aperture.exe, as Move to takes its own pick (a
+    // folder kept with it was another spelling of the folder everywhere else: 0.9.3 review rounds 25–27), unless without
+    // it Windows reads it as another ("Trips.", read as a twin "Trips": review round 28), which keeps it as written.
     private static string Full(string path) =>
-        Path.TrimEndingDirectorySeparator(Aperture.Core.Library.FileMoves.WithoutPrefix(Path.GetFullPath(path)));
+        Path.TrimEndingDirectorySeparator(Aperture.Core.Library.FileMoves.KeptSpelling(Path.GetFullPath(path)));
 }

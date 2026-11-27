@@ -249,6 +249,7 @@ public class FolderNavTests
                 Assert.True(Sta.PumpUntil(() => shown.Count == 2, Wait));
 
                 Assert.Equal([disk.Combine("Pictures", "a.jpg"), disk.Combine("Pictures")], shown);
+                Assert.Equal(disk.Combine("Pictures"), vm.FolderTree.Single().ToolTipPath); // review round 28, D-3 / R N-2
             }
             finally
             {

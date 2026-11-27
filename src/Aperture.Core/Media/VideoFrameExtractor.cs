@@ -55,7 +55,7 @@ public static class VideoFrameExtractor
         var bestLuma = -1;
         foreach (var (seek, filter) in candidates)
         {
-            var bytes = Run(ffmpeg, videoPath, seek, filter);
+            var bytes = Run(ffmpeg, Library.FileMoves.LongPath(videoPath), seek, filter); // ffmpeg opens a long path only so (review round 28, D-2)
             if (bytes is null || bytes.Length == 0)
                 continue;
 

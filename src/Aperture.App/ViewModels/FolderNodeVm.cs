@@ -57,6 +57,12 @@ public sealed class FolderNodeVm : ObservableObject
     public string FullPath { get; init; } = "";
 
     /// <summary>
+    /// <see cref="FullPath"/> as shown in the row's tooltip: without the <c>\\?\</c> a library folder may be kept in (0.9.3
+    /// review round 28; the tooltip is a path for people).
+    /// </summary>
+    public string ToolTipPath => Aperture.Core.Library.FileMoves.WithoutPrefix(FullPath);
+
+    /// <summary>
     /// What tells a top-level folder apart from another of the same name ("Dropbox", "User profile": 0.9.3 item 6), shown
     /// muted after its name; "" when none shares it. Never part of the name: renaming edits the alias alone.
     /// </summary>
