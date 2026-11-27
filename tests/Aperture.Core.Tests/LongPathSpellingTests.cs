@@ -628,6 +628,47 @@ public class LongPathSpellingTests
         });
     }
 
+    [Fact]
+    public void TwoFilesInOneFolder_ShownThroughTwoCaseSpellings_ArentOfferedThatFolder()
+    {
+        // Review round 40, D F-1 (R3 with R5: "paths that differ only in case are one folder"; lens D's probe; the test above
+        // is its sibling for the \\?\ spelling): u.jpg from the outer library folder, t.jpg from an inner one added in another
+        // case, both in Trips. Told apart by their folders in case, Trips would be offered, and move nothing.
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var photos = new TempDir();
+            TestImages.Write(photos.Combine("Photos", "a.jpg"), 32, 24);
+            TestImages.Write(photos.Combine("Photos", "Trips", "t.jpg"), 32, 24);
+            TestImages.Write(photos.Combine("Photos", "Trips", "u.jpg"), 32, 24);
+            var library = new LibraryService(data.Path);
+            library.IndexRoot(library.AddRoot(photos.Combine("Photos"), "Photos"));
+            var trips = photos.Combine("Photos", "Trips");
+            var upper = trips.ToUpperInvariant();
+            library.IndexRoot(library.AddRoot(upper, "Trips"));
+            var store = AppPrefsStore.InMemory();
+            store.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, trips, DateTime.UtcNow.Ticks) });
+            store.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, photos.Combine("Photos"), DateTime.UtcNow.Ticks - 1) });
+            var vm = new MainViewModel(library, new ThumbnailService(library)) { Prefs = store };
+            try
+            {
+                List<TileVm> Tiles() => vm.ItemsView?.Cast<object>().OfType<TileVm>().ToList() ?? [];
+                Assert.True(Sta.PumpUntil(() => vm.LoadedItemCount is not null && !vm.IsLoadingView && Tiles().Count >= 5, Wait));
+                var t = Tiles().First(x => x.FileName == "t.jpg" && x.FullPath.StartsWith(upper, StringComparison.Ordinal));
+                var u = Tiles().First(x => x.FileName == "u.jpg" && x.FullPath.StartsWith(trips, StringComparison.Ordinal));
+                vm.SetSelectedItems(new List<TileVm> { t, u });
+
+                Assert.Equal([photos.Combine("Photos")], vm.MoveChoices(t).Select(c => c.Path));
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -417,6 +417,56 @@ public class MainWindowShownTests
     }
 
     [Fact]
+    public void TwoFoldersOfOneName_TheirRowsSayWhereEachIs_AndARenameHidesIt()
+    {
+        // Review round 40, R N-1 (A1: "each shows a muted disambiguator after its name in the folder list"; the design: "hides
+        // it while renaming"; lens R's probe): read from the rows the window draws, not only the view model's
+        // Disambiguator. A unique name shows none (no " ()").
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            using var photos = new TempDir();
+            TestImages.Write(photos.Combine("A", "Pictures", "a.jpg"), 16, 12);
+            TestImages.Write(photos.Combine("B", "Pictures", "b.jpg"), 16, 12);
+            TestImages.Write(photos.Combine("C", "Camera", "c.jpg"), 16, 12);
+            var library = new LibraryService(data.Path);
+            library.IndexRoot(library.AddRoot(photos.Combine("A", "Pictures"), "Pictures"));
+            library.IndexRoot(library.AddRoot(photos.Combine("B", "Pictures"), "Pictures"));
+            library.IndexRoot(library.AddRoot(photos.Combine("C", "Camera"), "Camera"));
+            var vm = new MainViewModel(library, new ThumbnailService(library));
+            var window = OffScreen(new MainWindow { Width = 1280, Height = 800, DataContext = vm });
+            try
+            {
+                window.Show();
+                Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView && vm.FolderTree.Count == 3, TimeSpan.FromSeconds(20)));
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+                var rows = Descendants((TreeView)window.FindName("FolderTreeView")).OfType<TreeViewItem>().ToList();
+                Assert.Equal(3, rows.Count);
+                string Shown(TreeViewItem row) =>
+                    string.Concat(Descendants(row).OfType<TextBlock>().Where(t => t.IsVisible).Select(t => t.Text));
+                var shown = rows.Select(Shown).ToList();
+
+                Assert.Contains(shown, s => s.StartsWith("Pictures (A)", StringComparison.Ordinal));
+                Assert.Contains(shown, s => s.StartsWith("Pictures (B)", StringComparison.Ordinal));
+                Assert.Contains(shown, s => s.StartsWith("Camera", StringComparison.Ordinal) && !s.Contains("()", StringComparison.Ordinal));
+
+                var root = vm.Roots.First(r => r.Path == photos.Combine("A", "Pictures"));
+                root.BeginRenameCommand.Execute(null);
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+                var editing = rows.Single(r => r.DataContext is FolderNodeVm n && n.Root == root);
+                Assert.DoesNotContain(Descendants(editing).OfType<TextBlock>().Where(t => t.IsVisible), t => t.Text == " (A)");
+            }
+            finally
+            {
+                window.Close();
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
+    }
+
+    [Fact]
     public void TheIndexingSpinner_TurnsOnlyWhileItIsShown()
     {
         Sta.Run(() =>

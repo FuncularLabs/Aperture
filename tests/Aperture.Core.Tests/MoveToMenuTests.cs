@@ -55,6 +55,21 @@ public class MoveToMenuTests
         (MenuItem)(LogicalTreeHelper.FindLogicalNode(menu, name) ?? throw new Xunit.Sdk.XunitException($"no {name}"));
 
     [Fact]
+    public void TwoRecentFoldersOfOneName_AreToldApart_InTheMenu()
+    {
+        // Review round 40, R N-2 (A2: "Move to's recent folders are told apart the same way"; lens R's probe): the submenu's
+        // headers are the choices' labels, not the folders' bare names; pinned in MoveChoices, not in the menu, whose other
+        // tests use folders of different names.
+        WithMenu([@"C:\A\Pictures", @"D:\Dropbox\Pictures"], (window, _, tile, menu) =>
+        {
+            window.PrepareTileMenu(tile, ModifierKeys.None, fromKeyboard: false);
+
+            Assert.Equal(["Pictures (Dropbox)", "Pictures (A)"],
+                Item(menu, "MoveToItem").Items.OfType<MenuItem>().Take(2).Select(i => i.Header as string));
+        });
+    }
+
+    [Fact]
     public void WithNoHistory_TheItemIsALeaf_ThatPicks()
     {
         WithMenu([], (window, vm, tile, menu) =>
