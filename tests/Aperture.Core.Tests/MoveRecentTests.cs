@@ -638,6 +638,28 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void TheFolderTheFilesAreIn_IsntOffered_EvenWithTheFileGone()
+    {
+        // Review round 39, D N-2 (R6: "the menu doesn't touch the disk to list the folders"; R3; lens D's probe): the menu
+        // reads the selection's files as the window shows them, never on disk: a tile whose file is gone (deleted in
+        // Explorer) still leaves its own folder out. Read on disk, it would offer that folder (a move into it moves nothing),
+        // and a share asleep would hold every right-click.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Remember(f.Photos.Combine("Photos"), f.Trips);
+            var tile = f.Tile("a.jpg");
+            var gone = Path.GetFullPath(tile.FullPath);
+            var mine = Path.Combine(Path.GetFullPath(Path.GetTempPath()), "aperture-tests") + Path.DirectorySeparatorChar;
+            if (!gone.StartsWith(mine, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("refused: not this test's file: " + gone);
+            File.Delete(gone);
+
+            Assert.Equal([f.Trips], f.Vm.MoveChoices(tile).Select(c => c.Path));
+        });
+    }
+
+    [Fact]
     public void AFolderGoneDuringTheMove_IsDropped()
     {
         Sta.Run(() =>

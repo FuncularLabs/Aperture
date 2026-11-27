@@ -323,6 +323,23 @@ public class ToolbarLayoutTests
     }
 
     [Fact]
+    public void ALongSyncStatus_IsCutWithAnEllipsis_AndItsTooltipHasItWhole()
+    {
+        // Review round 39, R N-2 (T2: the status "is cut with an ellipsis (its tooltip has it whole)"): at its cap, a long
+        // status is cut with a sign that it was, and can be read whole. Its sibling, the tile's name line, is pinned so too.
+        WithWindow(1280, v =>
+        {
+            const string long_ = "Indexing Camera Uploads: 1,234 of 12,345 files, and a good deal more besides that";
+            v.Vm.SyncStatus = long_;
+            Settle();
+
+            var text = Assert.IsType<TextBlock>(((Border)v.Window.FindName("SyncStatusPill")).Child);
+            Assert.Equal(TextTrimming.CharacterEllipsis, text.TextTrimming);
+            Assert.Equal(long_, text.ToolTip);
+        });
+    }
+
+    [Fact]
     public void ALongSyncStatusOnAWideWindow_KeepsTheFullBox()
     {
         // Review round 1, D-2b: the status's cap keeps a long folder name from pushing a wide window's search into a pill.

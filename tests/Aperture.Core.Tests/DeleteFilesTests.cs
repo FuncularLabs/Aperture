@@ -211,6 +211,29 @@ public class DeleteFilesTests
     }
 
     [Fact]
+    public void AFileAlreadyGone_IsAskedAbout_AndLeavesTheGrid()
+    {
+        // Review round 39, D N-3 (X5: "a file already gone counts as deleted"; round 1's F6: checked by the delete, not the
+        // window; lens D's probe): a file deleted outside Aperture, its tile still shown, is asked about and leaves the grid,
+        // nothing said. Read on disk first, it would be dropped from the action: no question, nothing done, its tile kept.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var gone = Path.GetFullPath(f.PathOf("a.jpg"));
+            var mine = Path.Combine(Path.GetFullPath(Path.GetTempPath()), "aperture-tests") + Path.DirectorySeparatorChar;
+            if (!gone.StartsWith(mine, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("refused: not this test's file: " + gone);
+            File.Delete(gone);
+
+            f.Delete("a.jpg");
+
+            Assert.Single(f.Questions);
+            Assert.True(Sta.PumpUntil(() => f.Tiles.All(t => t.FileName != "a.jpg"), Wait), "the gone file's tile stayed");
+            Assert.Empty(f.Summaries);
+        });
+    }
+
+    [Fact]
     public void TheDeleted_LeaveTheGridAtOnce_TheRestStay_WithASummary()
     {
         Sta.Run(() =>
@@ -528,9 +551,13 @@ public class DeleteFilesTests
 
             Task.Run(() => f.Vm.DeletedRowsSettledForTests([root.Id])).Wait(); // as the library raises it
 
-            Assert.True(Sta.PumpUntil(() => root.Count == before - 1, Wait), $"the folder counts {root.Count}");
-            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300)); // and what follows it
+            // Said at once when anything changes off the UI thread (review round 39, R O-1: with the hop gone, the host ended
+            // on the window's own throw before a slower assertion, naming no test).
+            Assert.True(Sta.PumpUntil(() => root.Count == before - 1 || Volatile.Read(ref offUi) > 0, Wait), $"the folder counts {root.Count}");
             Assert.Equal(0, Volatile.Read(ref offUi));
+            Sta.PumpUntil(() => Volatile.Read(ref offUi) > 0, TimeSpan.FromMilliseconds(300)); // and what follows it
+            Assert.Equal(0, Volatile.Read(ref offUi));
+            Assert.Equal(before - 1, root.Count);
         });
     }
 

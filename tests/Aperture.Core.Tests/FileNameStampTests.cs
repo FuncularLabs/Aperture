@@ -64,6 +64,7 @@ public class FileNameStampTests
     [InlineData("IMG_١٢٣٤-B.jpg")]                     // a letter one separator from them
     [InlineData("Screenshot 2026-11-14 at 6.36.12\u202FPM.png")]       // macOS 13+: a narrow no-break space before PM
     [InlineData("Screen Recording 2026-11-14 at 6.36.12\u202FPM.mov")] // (review round 15, R F-1)
+    [InlineData("Screen Shot 2022-10-01 at 10.15.32 AM.png")]          // macOS before 13 (review round 39, R N-1: N1's "Shot")
     [InlineData("WhatsApp Image 2026-11-14 at 6.36.12\u202FPM.jpeg")]
     [InlineData("2026-11-14\u00A018.36.12.jpg")]                        // a no-break space
     [InlineData("IMG_1234\u00A0B.jpg")]                                 // …beside a digit too (review round 16, R F-3)
