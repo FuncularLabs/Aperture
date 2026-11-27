@@ -1910,16 +1910,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         System.Windows.Application.Current?.MainWindow is { } window ? new System.Windows.Interop.WindowInteropHelper(window).Handle : IntPtr.Zero;
 
     /// <summary>Asks before a delete (<see cref="DeleteDialog"/>). Settable for tests.</summary>
-    internal Func<DeleteQuestion, DeleteAnswer> ConfirmDelete { get; set; } = AskDeleteWithDialog;
+    internal Func<DeleteQuestion, DeleteAnswer> ConfirmDelete { get; set; } =
+        question => AskDeleteWithDialog(question, System.Windows.Application.Current?.MainWindow);
 
     /// <summary>Says what a delete left where it was. Settable for tests.</summary>
     internal Action<string> ShowDeleteSummary { get; set; } = summary =>
         System.Windows.MessageBox.Show(System.Windows.Application.Current.MainWindow!, summary, "Delete",
             System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
 
-    private static DeleteAnswer AskDeleteWithDialog(DeleteQuestion question)
+    // The question itself: the dialog, over its owner (the main window; a test's own, off screen: review round 44, D F-1),
+    // shown modally, and what was chosen in it.
+    internal static DeleteAnswer AskDeleteWithDialog(DeleteQuestion question, System.Windows.Window? owner)
     {
-        var dialog = new DeleteDialog(question) { Owner = System.Windows.Application.Current?.MainWindow };
+        var dialog = new DeleteDialog(question) { Owner = owner };
         dialog.ShowDialog();
         return dialog.Answer;
     }

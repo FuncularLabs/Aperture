@@ -174,21 +174,28 @@ public class ToolbarLayoutTests
     {
         // Review round 43, D F-1 (T2: the box takes the room beside the actions "down to 200", and when not even 200 fits the
         // bar is tight: the pill; lens D's probe): pinned from above only, any threshold from 74 to 253 passed (the one
-        // beside it, 120, passed the whole suite). Swept 5 at a time: never a box under 200 on one line, and the pill comes
-        // once 200 doesn't fit.
+        // beside it, 120, passed the whole suite). Swept 5 at a time: never a box under 200 on one line; and once the pill
+        // comes, a pixel at a time back up to where the box returns: there it's 200, give or take a pixel's rounding (review
+        // round 44, R: 5 at a time let 201–204 pass, and assumed each step moved the box by exactly 5, as only 96 dpi does).
         WithWindow(1300, v =>
         {
-            double? box = null;
             for (var w = 1300.0; w >= 1000; w -= 5)
             {
                 v.Resize(w);
                 if (!v.Search.IsVisible)
                 {
-                    Assert.True(box is >= 200 and < 205, $"the pill at {w}, where a box of {box} fitted 5 wider");
-                    return;
+                    for (var up = w + 1; up <= w + 5; up++)
+                    {
+                        v.Resize(up);
+                        if (v.Search.IsVisible)
+                        {
+                            Assert.True(v.Search.ActualWidth is >= 200 and < 202, $"the box returns {v.Search.ActualWidth} wide at {up}");
+                            return;
+                        }
+                    }
+                    Assert.Fail($"the pill at {w}, and no box within 5 wider");
                 }
-                box = v.Search.ActualWidth;
-                Assert.True(box >= 200, $"a box {box} wide on one line at {w}");
+                Assert.True(v.Search.ActualWidth >= 200, $"a box {v.Search.ActualWidth} wide on one line at {w}");
             }
             Assert.Fail("never a pill");
         });
@@ -229,7 +236,7 @@ public class ToolbarLayoutTests
             v.Window.SearchFocused = () => focused; // the click's focus, held whatever else takes activation meanwhile
             var focusedOn = new List<bool>();
             v.Window.FocusSearchBox = () => focusedOn.Add(v.Search.IsVisible); // the cursor put in the box (review round 5, R nit 4)
-            v.Pill.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Press.Button((Button)v.Pill); // as UI Automation presses it: shown, its own OnClick (review round 44, R N-2)
             Settle();
             Assert.Equal([true], focusedOn); // once, the box already shown
             Assert.True(v.Search.IsVisible);
@@ -307,7 +314,7 @@ public class ToolbarLayoutTests
             var focused = true;
             v.Window.SearchFocused = () => focused;
             v.Window.FocusSearchBox = () => { };
-            v.Pill.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Press.Button((Button)v.Pill); // as UI Automation presses it: shown, its own OnClick (review round 44, R N-2)
             Settle();
             Assert.True(v.Search.IsVisible);
 

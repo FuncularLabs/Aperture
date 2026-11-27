@@ -75,6 +75,18 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
+    public void TheRetryAndTheWaitForABusyLibrary_AreAsTheDesignSays()
+    {
+        // Review round 44, R N-1 (X5: "the library tries again every 2 seconds"; the design: "waiting out a busy library for a
+        // few seconds", 5): every test sets its own, so the defaults were pinned by nothing (60 s, zero or 1 ms passed every
+        // class that reaches the retry). At zero, a library that can't be written would be tried back to back until it closed.
+        using var f = new Fixture("a.jpg");
+
+        Assert.Equal(TimeSpan.FromSeconds(2), f.Library.DeleteRetryDelay);
+        Assert.Equal(TimeSpan.FromSeconds(5), f.Library.DeleteBusyTimeout);
+    }
+
+    [Fact]
     public async Task RowsAndThumbnails_GoOnlyForTheDeleted()
     {
         using var f = new Fixture("a.jpg", "b.jpg", "c.jpg");

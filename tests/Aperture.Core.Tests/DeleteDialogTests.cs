@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Aperture.App;
+using Aperture.App.ViewModels;
 using Aperture.Core.Tests.Support;
 
 namespace Aperture.Core.Tests;
@@ -131,8 +132,9 @@ public class DeleteDialogTests
         return shown!;
     }
 
-    private static void Click(DeleteDialog dialog, string name) =>
-        Named<Button>(dialog, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    // Pressed as UI Automation presses it (review round 44, R N-2): a Delete nobody can press (disabled, hidden) fails, and
+    // Cancel's own IsCancel close runs.
+    private static void Click(DeleteDialog dialog, string name) => Press.Button(Named<Button>(dialog, name));
 
     [Theory]
     [InlineData(false, true, true)]
@@ -189,5 +191,71 @@ public class DeleteDialogTests
         }, out _);
 
         Assert.Equal(new DeleteAnswer(false, false), dialog.Answer);
+    }
+
+    [Theory]
+    [InlineData(false, "DeleteButton", true, true)]
+    [InlineData(false, "CancelButton", false, false)]
+    [InlineData(true, "DeleteButton", true, false)]
+    [InlineData(true, "CancelButton", false, false)]
+    public void TheWindowsOwnQuestion_ShowsTheDialog_AndAnswersWhatWasPressed(bool permanent, string button, bool go, bool neverAsk)
+    {
+        // Review round 44, D F-1 (X2, X3; round 43's R N-1, one link on): every delete test replaces ConfirmDelete and the
+        // tests above build the dialog themselves, so the view model's own question, the only path from the dialog to a
+        // delete, ran under no test: answering go whatever was pressed (lens D's OWN-2), or without asking (OWN-1), passed
+        // the whole suite. Asked over an owner of the test's own, off screen; the dialog found once drawn, the box ticked
+        // and a button pressed.
+        DeleteAnswer? answer = null;
+        var found = false;
+        var ownedByIt = false;
+        var leftOpen = false;
+        // Every delete question shown on this thread, owned or not (an unowned one is found too, and fails the owner check
+        // rather than hanging the test).
+        static List<DeleteDialog> Shown() =>
+            [.. PresentationSource.CurrentSources.OfType<PresentationSource>().Select(p => p.RootVisual).OfType<DeleteDialog>()];
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            var owner = new Window
+            {
+                Width = 300, Height = 200, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
+                ShowActivated = false, ShowInTaskbar = false,
+            };
+            owner.Show();
+            var started = DateTime.UtcNow;
+            var look = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (s, _) =>
+            {
+                var dialog = Shown().FirstOrDefault(d => d.IsVisible);
+                if (dialog is not null && !found)
+                {
+                    found = true;
+                    ownedByIt = ReferenceEquals(dialog.Owner, owner);
+                    ((DispatcherTimer)s!).Stop();
+                    Named<CheckBox>(dialog, "NeverAskCheck").IsChecked = true;
+                    Press.Button(Named<Button>(dialog, button));
+                }
+                else if (DateTime.UtcNow - started > TimeSpan.FromSeconds(10))
+                {
+                    leftOpen = true;
+                    ((DispatcherTimer)s!).Stop();
+                    foreach (var open in Shown())
+                        open.Close();
+                }
+            }, owner.Dispatcher);
+            try
+            {
+                answer = MainViewModel.AskDeleteWithDialog(new DeleteQuestion(permanent, 2, null), owner);
+            }
+            finally
+            {
+                look.Stop();
+                owner.Close();
+            }
+        });
+
+        Assert.False(leftOpen, "the question was still open 10 s on");
+        Assert.True(found, "no dialog was shown");
+        Assert.True(ownedByIt, "the dialog isn't over its owner");
+        Assert.Equal(new DeleteAnswer(go, neverAsk), answer);
     }
 }
