@@ -450,6 +450,9 @@ public class MainWindowShownTests
                 Assert.Contains(shown, s => s.StartsWith("Pictures (A)", StringComparison.Ordinal));
                 Assert.Contains(shown, s => s.StartsWith("Pictures (B)", StringComparison.Ordinal));
                 Assert.Contains(shown, s => s.StartsWith("Camera", StringComparison.Ordinal) && !s.Contains("()", StringComparison.Ordinal));
+                // Muted, as A1 says (review round 41, D R-2): the folder list's muted brush, not the name's.
+                var mark = rows.SelectMany(r => Descendants(r).OfType<TextBlock>()).First(t => t.IsVisible && t.Text == " (A)");
+                Assert.Same(window.FindResource("CanvasMuted"), mark.Foreground);
 
                 var root = vm.Roots.First(r => r.Path == photos.Combine("A", "Pictures"));
                 root.BeginRenameCommand.Execute(null);

@@ -211,6 +211,32 @@ public class DeleteFilesTests
     }
 
     [Fact]
+    public void ADeleteOfSeveral_TheStatusBarSaysHowMany()
+    {
+        // Review round 41, D N-1 (X8: "While it runs, the status bar says 'Deleting 3 files…'"; lens D's probe): only the
+        // one-file form was pinned ("Deleting “a.jpg”…"); a delete of several says how many, not the first one's name.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            using var hold = new ManualResetEventSlim();
+            f.Shell.Hold = hold;
+            f.Select("a.jpg", "b.jpg");
+            try
+            {
+                f.Vm.DeleteCommand.Execute(f.Tile("a.jpg"));
+                Assert.True(Sta.PumpUntil(() => f.Vm.IsDeleting, Wait));
+
+                Assert.Equal("Deleting 2 files…", f.Vm.MoveText);
+            }
+            finally
+            {
+                hold.Set();
+            }
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsDeleting, Wait), "still deleting");
+        });
+    }
+
+    [Fact]
     public void AFileAlreadyGone_IsAskedAbout_AndLeavesTheGrid()
     {
         // Review round 39, D N-3 (X5: "a file already gone counts as deleted"; round 1's F6: checked by the delete, not the

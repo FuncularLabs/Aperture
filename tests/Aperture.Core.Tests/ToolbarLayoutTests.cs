@@ -109,6 +109,32 @@ public class ToolbarLayoutTests
         foreach (var group in v.Actions.Children.OfType<FrameworkElement>().Where(c => c.IsVisible))
             Assert.True(group.ActualWidth + 0.5 >= group.DesiredSize.Width - group.Margin.Left - group.Margin.Right,
                 $"a group is cut at {width}: {group.ActualWidth} of {group.DesiredSize.Width}");
+        // Each label goes with its control as one piece, so a line never ends on a lone label (item 4's design; review
+        // round 41, R N-1: "Sort" or "Show" put in a group of its own passed every test, split from its control at 560–628
+        // and 680–804).
+        var all = Descendants(v.Actions).OfType<FrameworkElement>().ToList();
+        var labels = new (FrameworkElement Label, FrameworkElement Control)[]
+        {
+            (all.OfType<TextBlock>().Single(t => t.Text == "Sort"), all.OfType<ComboBox>().Single()),
+            (all.OfType<TextBlock>().Single(t => t.Text == "Show"), all.OfType<CheckBox>().First(c => c.Content as string == "Pictures")),
+        };
+        foreach (var (label, control) in labels)
+        {
+            var (l, c) = (v.BoundsOf(label), v.BoundsOf(control));
+            Assert.True(Math.Abs((l.Top + l.Bottom) / 2 - (c.Top + c.Bottom) / 2) < 8 && l.Right <= c.Left + 0.5,
+                $"\"{((TextBlock)label).Text}\" {l} isn't just before its control {c} on its line at {width}");
+        }
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject node)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var child = VisualTreeHelper.GetChild(node, i);
+            yield return child;
+            foreach (var deeper in Descendants(child))
+                yield return deeper;
+        }
     }
 
     [Fact]
