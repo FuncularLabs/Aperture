@@ -1153,4 +1153,20 @@ public class DeleteFilesTests
         Assert.Equal($"Deleted 1 of 2 files.\n\nNot deleted:\n• 1 — {reason}", summary);
         Assert.Null(MainViewModel.DeleteSummary([new FileDelete(@"C:\a.jpg", DeleteOutcome.Deleted)]));
     }
+
+    [Fact]
+    public void TheSummary_CountsTheFilesOfEachReason()
+    {
+        // Review round 42, D F-2 (X5: "a summary says how many and why, per file"): every summary asserted had at most one
+        // file a reason; a count of one for each (lens D's OWN-4) passed. Three in use of four: "• 2", not "• 1".
+        var summary = MainViewModel.DeleteSummary([
+            new FileDelete(@"C:\a.jpg", DeleteOutcome.Deleted),
+            new FileDelete(@"C:\b.jpg", DeleteOutcome.InUse),
+            new FileDelete(@"C:\c.jpg", DeleteOutcome.InUse),
+            new FileDelete(@"C:\d.jpg", DeleteOutcome.Kept),
+        ]);
+
+        Assert.Equal("Deleted 1 of 4 files.\n\nNot deleted:\n• 2 — in use by another program\n"
+                     + "• 1 — kept: you chose to keep it at Windows' warning", summary);
+    }
 }

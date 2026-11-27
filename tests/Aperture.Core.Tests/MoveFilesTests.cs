@@ -389,6 +389,19 @@ public class MoveFilesTests
     }
 
     [Fact]
+    public void TheSummary_CountsTheFilesOfEachReason()
+    {
+        // Review round 42, D F-2's sibling (lens D): every move summary asserted said "• 1"; two in use of three: "• 2".
+        var folder = @"C:\Photos\Trips";
+        FileMove M(string name, MoveOutcome outcome) => new(@"C:\Photos\" + name, folder + @"\" + name, outcome);
+
+        var summary = MainViewModel.MoveSummary(
+            [M("a.jpg", MoveOutcome.Moved), M("b.jpg", MoveOutcome.InUse), M("c.jpg", MoveOutcome.InUse)], folder);
+
+        Assert.Equal("Moved 1 of 3 files to “Trips”.\n\nNot moved:\n• 2 — in use by another program", summary);
+    }
+
+    [Fact]
     public void AMovedOnlineOnlyFile_StaysInTheView_UnderSkip()
     {
         // Round 1 (lens 2, finding 2): its row moves with it, so the next run has nothing to read or ask about.

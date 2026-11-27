@@ -112,17 +112,20 @@ public class ToolbarLayoutTests
         // Each label goes with its control as one piece, so a line never ends on a lone label (item 4's design; review
         // round 41, R N-1: "Sort" or "Show" put in a group of its own passed every test, split from its control at 560–628
         // and 680–804).
+        // "Show" with both its boxes (review round 42, D F-1: Videos in a group of its own passed, apart at 752–804).
         var all = Descendants(v.Actions).OfType<FrameworkElement>().ToList();
-        var labels = new (FrameworkElement Label, FrameworkElement Control)[]
+        var pictures = all.OfType<CheckBox>().Single(c => c.Content as string == "Pictures");
+        var pieces = new (string Name, FrameworkElement Before, FrameworkElement After)[]
         {
-            (all.OfType<TextBlock>().Single(t => t.Text == "Sort"), all.OfType<ComboBox>().Single()),
-            (all.OfType<TextBlock>().Single(t => t.Text == "Show"), all.OfType<CheckBox>().First(c => c.Content as string == "Pictures")),
+            ("Sort", all.OfType<TextBlock>().Single(t => t.Text == "Sort"), all.OfType<ComboBox>().Single()),
+            ("Show", all.OfType<TextBlock>().Single(t => t.Text == "Show"), pictures),
+            ("Pictures", pictures, all.OfType<CheckBox>().Single(c => c.Content as string == "Videos")),
         };
-        foreach (var (label, control) in labels)
+        foreach (var (name, before, after) in pieces)
         {
-            var (l, c) = (v.BoundsOf(label), v.BoundsOf(control));
-            Assert.True(Math.Abs((l.Top + l.Bottom) / 2 - (c.Top + c.Bottom) / 2) < 8 && l.Right <= c.Left + 0.5,
-                $"\"{((TextBlock)label).Text}\" {l} isn't just before its control {c} on its line at {width}");
+            var (b, a) = (v.BoundsOf(before), v.BoundsOf(after));
+            Assert.True(Math.Abs((b.Top + b.Bottom) / 2 - (a.Top + a.Bottom) / 2) < 8 && b.Right <= a.Left + 0.5,
+                $"\"{name}\" {b} isn't just before what goes with it {a} on its line at {width}");
         }
     }
 
@@ -236,6 +239,63 @@ public class ToolbarLayoutTests
 
             Assert.Equal([true], focusedOn); // expanded before it was focused: a collapsed box can't take focus
             Assert.True(v.Search.IsVisible);
+        });
+    }
+
+    [Theory]
+    [InlineData(Key.F, ModifierKeys.Control)]
+    [InlineData(Key.Oem2, ModifierKeys.None)] // "/"
+    public void TheWindowsOwnKeyHandler_ExpandsTheSearch_BeforeFocusingIt(Key key, ModifierKeys modifiers)
+    {
+        // Review round 42, R N-1 (T2: "Clicking the pill, Ctrl+F or / expands it and puts the cursor in it"; lens R's probe):
+        // the test above calls SearchKey itself; this one presses the key into the window's own handler, as the keyboard
+        // sends it. Put back to 0.9.2's direct focus (the box collapsed on a tight bar), it would focus nothing.
+        WithWindow(800, v =>
+        {
+            Assert.False(v.Search.IsVisible);
+            var focusedOn = new List<bool>();
+            v.Window.FocusSearchBox = () => focusedOn.Add(v.Search.IsVisible);
+            v.Window.ModifiersNow = () => modifiers;
+            var press = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(v.Window)!, 0, key)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            };
+
+            v.Window.RaiseEvent(press);
+            v.Window.SearchFocused = () => true;
+            Settle();
+
+            Assert.True(press.Handled);
+            Assert.Equal([true], focusedOn);
+            Assert.True(v.Search.IsVisible);
+        });
+    }
+
+    [Fact]
+    public void TheBoxsOwnBlur_LeftEmptyOnATightBar_MakesItAPill()
+    {
+        // Review round 42, R N-1 (T2: "a pill exactly when it's empty, unfocused and tight… checked on every change of text,
+        // focus and size"; lens R's probe): the tests above call SearchBlurred themselves; this one sends the box's own
+        // LostKeyboardFocus. Without the handler's call, a pill clicked open and left empty stayed a box for the session.
+        WithWindow(800, v =>
+        {
+            var focused = true;
+            v.Window.SearchFocused = () => focused;
+            v.Window.FocusSearchBox = () => { };
+            v.Pill.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Settle();
+            Assert.True(v.Search.IsVisible);
+
+            focused = false;
+            var box = (UIElement)v.Window.FindName("SearchBox");
+            box.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, (IInputElement)box, null)
+            {
+                RoutedEvent = Keyboard.LostKeyboardFocusEvent,
+            });
+            Settle();
+
+            Assert.False(v.Search.IsVisible);
+            Assert.True(v.Pill.IsVisible);
         });
     }
 
