@@ -49,7 +49,6 @@ public sealed record MoveDestination(MoveDestinationKind Kind, string FolderPath
         var indexedByLength = -1;
         var rel = "";
         Root? under = null;
-        var underRel = "";
         foreach (var root in roots)
         {
             var rootPath = Normalize(root.Path);
@@ -60,8 +59,8 @@ public sealed record MoveDestination(MoveDestinationKind Kind, string FolderPath
                 if (rootPath.Length > indexedByLength)
                     (indexedBy, indexedByLength, rel) = (root, rootPath.Length, inside);
             }
-            else if (under is null)
-                (under, underRel) = (root, inside);
+            else
+                under ??= root;
         }
         if (indexedBy is not null)
         {
@@ -76,10 +75,10 @@ public sealed record MoveDestination(MoveDestinationKind Kind, string FolderPath
                 return new MoveDestination(MoveDestinationKind.OtherLibrary, path) { LibraryName = library.Name };
         }
 
-        // Under a folder of this library that doesn't index it: built from that folder's own spelling too, so the files' tags
-        // are kept under the path its rows will have once it does (review round 27, R-1: a folder kept with \\?\).
+        // A folder outside what this library indexes is the folder as compared (a file's tags are found under either spelling
+        // of its path, so its folder's spelling doesn't matter to them: review round 29).
         return under is not null
-            ? new MoveDestination(MoveDestinationKind.NotIndexedHere, Path.Combine(under.Path, underRel)) { UnderRoot = under }
+            ? new MoveDestination(MoveDestinationKind.NotIndexedHere, path) { UnderRoot = under }
             : new MoveDestination(MoveDestinationKind.NoLibrary, path);
     }
 

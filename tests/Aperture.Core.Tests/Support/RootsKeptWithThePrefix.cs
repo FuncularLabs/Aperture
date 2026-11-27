@@ -5,9 +5,9 @@ using Aperture.Core.Storage;
 namespace Aperture.Core.Tests.Support;
 
 /// <summary>
-/// A library folder kept in the shell's spelling of a long one (<c>\\?\D:\…</c>), as one added before 0.9.3 review
-/// round 27 could be: since then a folder is added without the prefix (<see cref="LibraryService.AddRoot"/>), so a test of
-/// what reads one kept with it writes it to the library's own store.
+/// A library folder kept in the shell's spelling of a long one (<c>\\?\D:\…</c>), as Add folder keeps one the picker gives
+/// so in Aperture.exe (0.9.2's, and 0.9.3's again since review round 29), written to the library's own store whatever
+/// <see cref="LibraryService.AddRoot"/> does: a test of what reads one kept with it says so, and doesn't lean on AddRoot.
 /// </summary>
 public static class RootsKeptWithThePrefix
 {

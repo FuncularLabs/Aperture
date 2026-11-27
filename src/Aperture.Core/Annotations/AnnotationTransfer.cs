@@ -151,19 +151,23 @@ public sealed class AnnotationTransfer(AnnotationStore annotations, RootStore ro
     /// <summary>Root alias + path relative to it, if <paramref name="path"/> lives under a known root.</summary>
     private static (string? Alias, string? Rel) ToRootRelative(string path, IReadOnlyList<Root> allRoots)
     {
-        // Longest matching root wins, so a nested root beats its parent.
+        // Longest matching root wins, so a nested root beats its parent. Both without the \\?\ a long library folder (or a
+        // tag) may be kept in (0.9.3 review round 29).
+        var key = Library.PathSpellings.Key(path);
         Root? best = null;
+        var bestKey = "";
         foreach (var root in allRoots)
         {
-            if (!IsUnder(path, root.Path))
+            var rootKey = Library.PathSpellings.Key(root.Path);
+            if (!IsUnder(key, rootKey))
                 continue;
-            if (best is null || root.Path.Length > best.Path.Length)
-                best = root;
+            if (best is null || rootKey.Length > bestKey.Length)
+                (best, bestKey) = (root, rootKey);
         }
         if (best is null)
             return (null, null);
 
-        var rel = path[best.Path.Length..].TrimStart('\\', '/');
+        var rel = key[bestKey.Length..].TrimStart('\\', '/');
         return (best.Alias, rel);
     }
 

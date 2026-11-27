@@ -108,7 +108,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // thumbnails stay bounded), which a compute still running off-thread never sees mutated. Invalidated on
     // annotation/caption changes; a per-item mtime check refreshes tiles whose underlying file was re-indexed.
     private Dictionary<long, TileVm> _tilePool = [];
-    private Dictionary<string, Annotation> _annotations = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, Annotation> _annotations = new(PathSpellings.Comparer); // either spelling of a path (review round 29)
     private List<string> _availableTags = [];
 
     /// <summary>

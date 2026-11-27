@@ -2,8 +2,11 @@ using System.Windows.Threading;
 using Aperture.App;
 using Aperture.App.Services;
 using Aperture.App.ViewModels;
+using Aperture.Core.Annotations;
 using Aperture.Core.Library;
+using Aperture.Core.Models;
 using Aperture.Core.Settings;
+using Aperture.Core.Storage;
 using Aperture.Core.Tests.Support;
 
 namespace Aperture.Core.Tests;
@@ -44,11 +47,11 @@ public class LongPathSpellingTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void AFolderAdded_IsKeptWithoutThePrefix_AndOneAlreadyAddedInEitherSpellingIsntAddedAgain(bool prefixedFirst)
+    public void AFolderAdded_IsKeptAsTheShellGivesIt_AndOneAlreadyAddedInEitherSpellingIsntAddedAgain(bool prefixedFirst)
     {
-        // Review round 27, D-2: Add folder's picker (and a drop) gives a long folder with \\?\, as Move to's does; Move to
-        // takes it without since revision 26, so the two must agree. Kept without the prefix, and the two spellings are one
-        // folder.
+        // Review rounds 27–29: Add folder's picker (and a drop) gives a long folder with \\?\; it's kept so, as 0.9.2 kept it
+        // (round 29, R F-2: without it, a folder below named "Sub." or "Sub " is read through Windows' path calls as its twin,
+        // or not at all), and the two spellings of one folder are one folder (one isn't added beside the other).
         using var dir = new TempDir();
         var folder = dir.Combine("Keep");
         Directory.CreateDirectory(folder);
@@ -56,32 +59,88 @@ public class LongPathSpellingTests
         var added = FolderAdditions.Plan([@"\\?\" + folder], [], _ => true);
         var again = FolderAdditions.Plan([prefixedFirst ? folder : @"\\?\" + folder], [prefixedFirst ? @"\\?\" + folder : folder], _ => true);
 
-        Assert.Equal(folder, Assert.Single(added).Path);
+        Assert.Equal(@"\\?\" + folder, Assert.Single(added).Path);
         Assert.Empty(again);
     }
 
     [Theory]
-    [InlineData(@"\\?\C:\Photos\Trips", @"C:\Photos\Trips")]
-    [InlineData(@"\\?\UNC\nas\photos\Trips", @"\\nas\photos\Trips")]
-    [InlineData(@"\\?\UNC\nas.\photos.\Trips", @"\\nas.\photos.\Trips")] // a server's and a share's names are read as written
-    [InlineData(@"\\?\C:\Photos\Trips..\a.jpg", @"C:\Photos\Trips..\a.jpg")]
-    [InlineData(@"\\?\C:\Photos\Trips \a.jpg", @"C:\Photos\Trips \a.jpg")]
-    [InlineData(@"\\?\C:\Photos\2019~2020\a.jpg", @"C:\Photos\2019~2020\a.jpg")]
-    [InlineData(@"C:\Photos\Trips", @"C:\Photos\Trips")]
-    [InlineData(@"\\?\C:\Photos\Trips.", @"\\?\C:\Photos\Trips.")] // read as Trips without it: kept as written
-    [InlineData(@"\\?\C:\Photos\Trips ", @"\\?\C:\Photos\Trips ")]
-    [InlineData(@"\\?\C:\Photos\Trips.\a.jpg", @"\\?\C:\Photos\Trips.\a.jpg")]
-    [InlineData(@"\\?\C:\Photos\.\a.jpg", @"\\?\C:\Photos\.\a.jpg")]
-    [InlineData(@"\\?\C:\Photos\..\a.jpg", @"\\?\C:\Photos\..\a.jpg")]
-    [InlineData(@"\\?\C:\Photos\NUL", @"\\?\C:\Photos\NUL")] // a device's name
-    [InlineData(@"\\?\C:\Photos\NUL\a.jpg", @"\\?\C:\Photos\NUL\a.jpg")]
-    [InlineData(@"\\?\GLOBALROOT\Device\x", @"\\?\GLOBALROOT\Device\x")]
-    public void APathIsKept_WithoutThePrefix_WhereItReadsAsWritten(string path, string kept)
+    [InlineData("Sub.", true)]
+    [InlineData("Sub.", false)]
+    [InlineData("Sub ", true)]
+    [InlineData("Sub ", false)]
+    public void ALongFolder_ASubfolderWhoseNameEndsInADotOrASpace_StaysIndexed(string odd, bool besideATwin)
     {
-        // Review round 28, D-1 / R N-1 [×2]: without the prefix Windows' path calls read a last name's trailing dot or space
-        // away ("Trips." is "Trips", beside which a twin may stand), an earlier name's one dot, a device's name; such a path
-        // keeps it, as written. Told by its text (and Windows' text-only reading of a name at a drive's root).
-        Assert.Equal(kept, FileMoves.KeptSpelling(path));
+        // Review round 29, R F-2 (Minor; 0.9.2 had it right): a library folder kept without the prefix has everything below
+        // it read through Windows' path calls: "Sub." read as its twin "Sub" (or not at all), its files never indexed, or in
+        // a library made before, their rows gone at the next run. Kept as the shell gives it, it's read as written.
+        using var data = new TempDir();
+        using var disk = new TempDir();
+        var photos = disk.Combine("Photos");
+        var sub = Path.Combine(photos, odd);
+        Directory.CreateDirectory(@"\\?\" + sub);
+        TestImages.Write(@"\\?\" + Path.Combine(sub, "a.jpg"), 32, 24);
+        if (besideATwin)
+            TestImages.Write(Path.Combine(photos, "Sub", "twin.jpg"), 32, 24);
+        var library = new LibraryService(data.Path);
+        try
+        {
+            var root = library.AddRoot(Assert.Single(FolderAdditions.Plan([@"\\?\" + photos], [], _ => true)).Path, "Photos");
+            library.IndexRoot(root);
+            library.IndexRoot(root); // and its next run
+
+            Assert.Contains(library.GetUnion(), r => r.Item.RelPath == Path.Combine(odd, "a.jpg"));
+        }
+        finally
+        {
+            library.ShutdownAsync().GetAwaiter().GetResult();
+            Directory.Delete(@"\\?\" + sub, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("Trips ")]
+    [InlineData("Trips..")]
+    [InlineData("Trips . ")]
+    [InlineData("Trips.")]
+    [InlineData("Trips")]
+    public void ATagOnATile_InAFolderKeptWithThePrefix_StaysOnItsTile_AcrossOpens_AndATagAgainReplacesIt(string name)
+    {
+        // Review round 29, D-1 / R F-1 (Minor [×2]): revision 31 rewrote each tag's path by its own spelling as the library
+        // opened, at every open: under a folder kept with the prefix ("Trips "), the tag left its tile, and a tag given again
+        // was the newer row, so the older tags and note went for good at the next open. Tags are read and written without the
+        // prefix (one file, either spelling), and nothing is rewritten as a library opens.
+        using var data = new TempDir();
+        using var disk = new TempDir();
+        var folder = disk.Combine(name);
+        Directory.CreateDirectory(@"\\?\" + folder);
+        var tile = @"\\?\" + Path.Combine(folder, "a.jpg"); // the tile's path: its folder's spelling and the file's name
+        try
+        {
+            for (var open = 0; open < 3; open++)
+            {
+                var library = new LibraryService(data.Path);
+                try
+                {
+                    if (open == 0)
+                        library.SaveAnnotation(tile, ["beach", "family"], "a note");
+                    if (open == 2)
+                        library.SaveAnnotation(tile, ["beach"], "a note");
+                    var expected = open < 2 ? new[] { "beach", "family" } : ["beach"];
+                    Assert.Equal(expected, library.GetAnnotation(tile).Tags);
+                    Assert.Equal(expected, library.GetAllAnnotations()[tile].Tags);
+                    Assert.Equal("a note", library.GetAnnotation(tile).Note);
+                }
+                finally
+                {
+                    library.ShutdownAsync().GetAwaiter().GetResult();
+                    library.Dispose();
+                }
+            }
+        }
+        finally
+        {
+            Directory.Delete(@"\\?\" + folder, recursive: true);
+        }
     }
 
     [Theory]
@@ -93,7 +152,7 @@ public class LongPathSpellingTests
     {
         // Review round 28, D-1 / R N-1 [×2] (fix-introduced): revision 30 took the prefix off every folder added; "Trips."
         // without it is read as "Trips": beside a twin, the twin's files were indexed as its; alone, nothing was added and
-        // nothing said. 0.9.2 kept it as written, and so does this.
+        // nothing said. 0.9.2 kept it as written, and so does this (revision 32: every folder as the shell gives it).
         using var data = new TempDir();
         using var disk = new TempDir();
         var folder = disk.Combine(odd);
@@ -120,71 +179,129 @@ public class LongPathSpellingTests
         }
     }
 
-    [Fact]
-    public void ALibraryFolderAndTagsKeptWithThePrefix_AreKeptWithoutIt_OnceTheLibraryOpens()
+    [Theory]
+    [InlineData(@"C:\Photos\a.jpg", @"C:\Photos\a.jpg", @"\\?\C:\Photos\a.jpg")]
+    [InlineData(@"\\?\C:\Photos\a.jpg", @"C:\Photos\a.jpg", @"\\?\C:\Photos\a.jpg")]
+    [InlineData(@"\\nas\photos\a.jpg", @"\\nas\photos\a.jpg", @"\\?\UNC\nas\photos\a.jpg")]
+    [InlineData(@"\\?\UNC\nas\photos\a.jpg", @"\\nas\photos\a.jpg", @"\\?\UNC\nas\photos\a.jpg")]
+    [InlineData(@"\\?\GLOBALROOT\Device\x", @"\\?\GLOBALROOT\Device\x", null)]
+    [InlineData(@"\\.\C:\x", @"\\.\C:\x", null)]
+    [InlineData("a.jpg", "a.jpg", null)]
+    public void APathsSpellings_AreItselfAndWithThePrefix(string path, string key, string? prefixed)
     {
-        // Review round 28, R F-1 (Minor): a library folder kept with \\?\ before 0.9.3 keeps its tags under that spelling;
-        // added again now (without it), or a folder inside it added, or a file moved below it then added, read none of them.
-        // As a library opens, its folders and tags kept with the prefix are kept without it where that reads as written
-        // (KeptSpelling): one spelling at rest. Two keys of one file: the newer is kept. A folder whose other spelling the
-        // library already has is left as it is; so is one that reads as another without the prefix.
-        using var data = new TempDir();
-        using var disk = new TempDir();
-        var photos = disk.Combine("Photos");
-        var both = disk.Combine("Both");
-        var odd = disk.Combine("Trips.");
-        Directory.CreateDirectory(photos);
-        Directory.CreateDirectory(both);
-        Directory.CreateDirectory(@"\\?\" + odd);
-        try
-        {
-            var first = new LibraryService(data.Path);
-            try
-            {
-                RootsKeptWithThePrefix.Add(first, photos, "Photos");
-                RootsKeptWithThePrefix.Add(first, both, "Both");
-                first.AddRoot(both, "Both too");
-                RootsKeptWithThePrefix.Add(first, odd, "Trips.");
-                first.SaveAnnotation(@"\\?\" + Path.Combine(photos, "a.jpg"), ["a"], "");
-                first.SaveAnnotation(Path.Combine(photos, "b.jpg"), ["b-plain-older"], "");
-                Thread.Sleep(20);
-                first.SaveAnnotation(@"\\?\" + Path.Combine(photos, "b.jpg"), ["b-prefixed-newer"], "");
-                first.SaveAnnotation(@"\\?\" + Path.Combine(photos, "c.jpg"), ["c-prefixed-older"], "");
-                Thread.Sleep(20);
-                first.SaveAnnotation(Path.Combine(photos, "c.jpg"), ["c-plain-newer"], "");
-                first.SaveAnnotation(@"\\?\" + Path.Combine(odd, "d.jpg"), ["d"], "");
-            }
-            finally
-            {
-                first.ShutdownAsync().GetAwaiter().GetResult();
-                first.Dispose();
-            }
+        // Review round 29: a drive's or a share's path is kept under its key (no prefix) or with \\?\ (\\?\UNC\); any other
+        // path is its own one spelling.
+        Assert.Equal(prefixed is null ? [key] : new[] { key, prefixed }, PathSpellings.Of(path));
+        Assert.Equal(key, PathSpellings.Key(path));
+    }
 
-            var again = new LibraryService(data.Path);
-            try
-            {
-                var roots = again.GetRoots().Select(r => r.Path).ToList();
-                Assert.Contains(photos, roots);
-                Assert.Contains(@"\\?\" + both, roots); // its other spelling is another of the library's folders: left
-                Assert.Contains(both, roots);
-                Assert.Contains(@"\\?\" + odd, roots); // "Trips." without the prefix is Trips: kept as written
-                var tags = again.GetAllAnnotations();
-                Assert.Equal(["a"], tags[Path.Combine(photos, "a.jpg")].Tags);
-                Assert.Equal(["b-prefixed-newer"], tags[Path.Combine(photos, "b.jpg")].Tags);
-                Assert.Equal(["c-plain-newer"], tags[Path.Combine(photos, "c.jpg")].Tags);
-                Assert.Equal(["d"], tags[@"\\?\" + Path.Combine(odd, "d.jpg")].Tags);
-                Assert.DoesNotContain(tags.Keys, k => k.StartsWith(@"\\?\", StringComparison.Ordinal) && !k.Contains("Trips."));
-            }
-            finally
-            {
-                again.ShutdownAsync().GetAwaiter().GetResult();
-                again.Dispose();
-            }
-        }
-        finally
-        {
-            Directory.Delete(@"\\?\" + odd, recursive: true);
-        }
+    [Fact]
+    public void TwoSpellingsOfAPath_AreOne_ButTwoNamesNever()
+    {
+        var c = PathSpellings.Comparer;
+
+        Assert.True(c.Equals(@"\\?\C:\Photos\a.jpg", @"c:\photos\A.JPG"));
+        Assert.Equal(c.GetHashCode(@"\\?\C:\Photos\a.jpg"), c.GetHashCode(@"c:\photos\A.JPG"));
+        Assert.True(c.Equals(@"\\?\UNC\nas\photos\a.jpg", @"\\nas\photos\a.jpg"));
+        Assert.False(c.Equals(@"\\?\C:\Photos\Trips.\a.jpg", @"C:\Photos\Trips\a.jpg")); // text only: Windows' reading isn't asked
+        Assert.False(c.Equals(@"C:\Photos\a.jpg", @"C:\Photos\b.jpg"));
+    }
+
+    [Fact]
+    public void ATagKeptUnderEitherSpelling_IsReadUnderEither_TheNewerOfTwoWins_AndASaveReplacesBoth()
+    {
+        // Review rounds 27–29: a file's tags may be kept under its path with \\?\ (a library folder kept so: 0.9.2's Add folder,
+        // or the shell's spelling of a long one) or without it (Move to's folder, a recent one). They're one file's: read under
+        // either spelling (Get, and GetAll's keys, whose lookups ignore the prefix), the newer of two rows shown, and a save
+        // under either spelling the one row kept, without it (the other gone). Rows written so before (a library made
+        // before) are read the same, never rewritten as it opens.
+        using var scope = new ApertureScope();
+        var store = new AnnotationStore(scope.Database);
+        var a = scope.Library.Combine("a.jpg");
+        var b = scope.Library.Combine("b.jpg");
+        var c = scope.Library.Combine("c.jpg");
+        LegacyRow(scope, @"\\?\" + a, ["a"], ticks: 10);
+        LegacyRow(scope, b, ["b-plain-older"], ticks: 10);
+        LegacyRow(scope, @"\\?\" + b, ["b-prefixed-newer"], ticks: 20);
+        LegacyRow(scope, @"\\?\" + c, ["c-prefixed-older"], ticks: 10);
+        LegacyRow(scope, c, ["c-plain-newer"], ticks: 20);
+
+        Assert.Equal(["a"], store.Get(a).Tags);
+        Assert.Equal(["a"], store.Get(@"\\?\" + a).Tags);
+        Assert.Equal(["b-prefixed-newer"], store.Get(b).Tags);
+        Assert.Equal(["c-plain-newer"], store.Get(@"\\?\" + c).Tags);
+        var all = store.GetAll();
+        Assert.Equal(3, all.Count);
+        Assert.Equal(["a"], all[a].Tags);
+        Assert.Equal(["b-prefixed-newer"], all[@"\\?\" + b].Tags);
+        Assert.Equal(["c-plain-newer"], all[c].Tags);
+
+        store.Save(@"\\?\" + b, ["b-again"], "");
+        store.Save(c, [], ""); // nothing left: both rows go
+
+        Assert.Equal([b], RowPaths(scope).Where(p => p.EndsWith("b.jpg", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(["b-again"], store.Get(b).Tags);
+        Assert.DoesNotContain(RowPaths(scope), p => p.EndsWith("c.jpg", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal([@"\\?\" + a], RowPaths(scope).Where(p => p.EndsWith("a.jpg", StringComparison.OrdinalIgnoreCase))); // untouched
+    }
+
+    // A tag row as a library made before keeps it, by its own path and time (written to the table, as the store doesn't).
+    private static void LegacyRow(ApertureScope scope, string path, string[] tags, long ticks)
+    {
+        using var conn = scope.Database.OpenMetadata();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT INTO annotations (path, tags, note, updated_ticks) VALUES (@path, @tags, '', @ticks);";
+        cmd.Parameters.AddWithValue("@path", path);
+        cmd.Parameters.AddWithValue("@tags", System.Text.Json.JsonSerializer.Serialize(tags));
+        cmd.Parameters.AddWithValue("@ticks", ticks);
+        cmd.ExecuteNonQuery();
+    }
+
+    private static List<string> RowPaths(ApertureScope scope)
+    {
+        using var conn = scope.Database.OpenMetadata();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT path FROM annotations;";
+        using var reader = cmd.ExecuteReader();
+        var paths = new List<string>();
+        while (reader.Read())
+            paths.Add(reader.GetString(0));
+        return paths;
+    }
+
+    [Fact]
+    public void ATagKeptUnderThePrefixedSpelling_MovesWithItsFile_AndIsExportedByItsLibraryFolder()
+    {
+        // Review rounds 27–29: a move takes a file's tags under either spelling of its path (the newer, if both), to the new
+        // path; an export finds a tag's library folder whichever spelling either is kept in.
+        using var scope = new ApertureScope();
+        var store = new AnnotationStore(scope.Database);
+        var from = scope.Library.Combine("Photos", "a.jpg");
+        var to = scope.Library.Combine("Trips", "a.jpg");
+        Directory.CreateDirectory(Path.GetDirectoryName(from)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+        TestImages.Write(from, 32, 24);
+        LegacyRow(scope, @"\\?\" + from, ["older"], ticks: 10);
+        LegacyRow(scope, from, ["newer"], ticks: 20);
+        var moves = new FileMoves(scope.Database);
+
+        Assert.Equal(MoveOutcome.Moved, moves.Move(from, Path.GetDirectoryName(to)!).Outcome);
+
+        Assert.Equal(["newer"], store.Get(to).Tags);
+        Assert.DoesNotContain(RowPaths(scope), p => p.Contains(@"\Photos\", StringComparison.OrdinalIgnoreCase));
+
+        // Exported by its library folder, whichever spelling either is kept in: a folder kept with the prefix and a tag
+        // without it (a.jpg), and a folder kept without it and a tag with it (b.jpg, a library made before).
+        scope.Roots.Add(new Root { Path = @"\\?\" + scope.Library.Combine("Trips"), Alias = "Trips", AddedUtc = DateTime.UtcNow });
+        scope.Roots.Add(new Root { Path = scope.Library.Combine("Plain"), Alias = "Plain", AddedUtc = DateTime.UtcNow });
+        LegacyRow(scope, @"\\?\" + scope.Library.Combine("Plain", "b.jpg"), ["b"], ticks: 30);
+        using var export = new TempDir();
+        Assert.Equal(2, new AnnotationTransfer(store, scope.Roots).Export(export.Combine("tags.json")));
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(export.Combine("tags.json")));
+        var entries = doc.RootElement.EnumerateObject().Single(p => p.Name.Equals("entries", StringComparison.OrdinalIgnoreCase))
+            .Value.EnumerateArray().Select(e => e.ToString()).ToList();
+        Assert.Contains(entries, e => e.Contains("\"Trips\"") && e.Contains("a.jpg"));
+        Assert.Contains(entries, e => e.Contains("\"Plain\"") && e.Contains("b.jpg"));
     }
 
     [Theory]
@@ -245,11 +362,11 @@ public class LongPathSpellingTests
     }
 
     [Fact]
-    public void AFolderAddedToTheLibrary_IsKeptWithoutThePrefix()
+    public void AFolderAddedToTheLibrary_IsKeptAsGiven()
     {
-        // Review round 27, R-1: every way a folder comes into the library (Add folder, a drop, the first run) ends here: kept
-        // without the prefix, it's the one spelling of its path everywhere (.NET's path calls and the shell take a long
-        // path without it).
+        // Review round 29, R F-2: every way a folder comes into the library (Add folder, a drop, the first run) ends here: kept
+        // as given, the shell's \\?\ and all (as 0.9.2 kept it), so what's below it is read as written; what compares its
+        // path, and its files' tags, read it without the prefix.
         using var data = new TempDir();
         using var disk = new TempDir();
         var folder = disk.Combine("Pictures");
@@ -257,8 +374,8 @@ public class LongPathSpellingTests
         var library = new LibraryService(data.Path);
         try
         {
-            Assert.Equal(folder, library.AddRoot(@"\\?\" + folder, "Pictures").Path);
-            Assert.Equal(folder, Assert.Single(library.GetRoots()).Path);
+            Assert.Equal(@"\\?\" + folder, library.AddRoot(@"\\?\" + folder, "Pictures").Path);
+            Assert.Equal(@"\\?\" + folder, Assert.Single(library.GetRoots()).Path);
         }
         finally
         {

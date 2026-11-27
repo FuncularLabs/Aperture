@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Aperture.Core.Annotations;
+using Aperture.Core.Library;
 using Aperture.Core.Models;
 
 namespace Aperture.Core.Storage;
@@ -23,10 +24,22 @@ public sealed class AnnotationStore
         _stats = new TagStatsStore(database);
     }
 
+    /// <summary>A file's tags and note, under either spelling of its path (<see cref="PathSpellings"/>): the newer of two rows.</summary>
     public Annotation Get(string path) =>
-        _db.Provider.Get<AnnotationRow>(path) is { } r
+        Newest(path) is { } r
             ? new Annotation { Tags = ParseTags(r.Tags), Note = r.Note }
             : Annotation.Empty;
+
+    // The newest of the rows a path's tags may be kept under: its spellings, with the \\?\ a long library folder is kept in
+    // and without it (0.9.3 review round 29).
+    private AnnotationRow? Newest(string path)
+    {
+        AnnotationRow? newest = null;
+        foreach (var spelling in PathSpellings.Of(path))
+            if (_db.Provider.Get<AnnotationRow>(spelling) is { } r && (newest is null || r.UpdatedTicks > newest.UpdatedTicks))
+                newest = r;
+        return newest;
+    }
 
     /// <summary>
     /// Every annotation keyed by path — cached by the UI (loaded again after edits), which compares paths with every
@@ -34,11 +47,13 @@ public sealed class AnnotationStore
     /// "été\a.jpg": a folder renamed so in Explorer, the file tagged again; or "σ.jpg" and "ς.jpg"): the one written last
     /// is kept, under its own path, so what's written back through the key (a tag renamed or deleted, an export) reaches
     /// that row and only it; the other stays as it is, not shown. The load never fails on them, which stopped the library
-    /// opening (0.9.2 review rounds 21–23; merging such rows is a task of its own).
+    /// opening (0.9.2 review rounds 21–23; merging such rows is a task of its own). The prefix aside too: a file's rows with and
+    /// without the \\?\ a long library folder is kept in are one (the newer shown), and the dictionary's lookups ignore it, so
+    /// a tile reads its tags under its folder's spelling whichever they're kept under (0.9.3 review round 29).
     /// </summary>
     public Dictionary<string, Annotation> GetAll()
     {
-        var kept = new Dictionary<string, (long Ticks, Annotation Annotation)>(StringComparer.OrdinalIgnoreCase);
+        var kept = new Dictionary<string, (long Ticks, Annotation Annotation)>(PathSpellings.Comparer);
         foreach (var r in _db.Provider.GetList<AnnotationRow>())
             if (!kept.TryGetValue(r.Path, out var other) || r.UpdatedTicks > other.Ticks)
             {
@@ -47,7 +62,7 @@ public sealed class AnnotationStore
                 kept.Remove(r.Path);
                 kept[r.Path] = (r.UpdatedTicks, new Annotation { Tags = ParseTags(r.Tags), Note = r.Note });
             }
-        return kept.ToDictionary(p => p.Key, p => p.Value.Annotation, StringComparer.OrdinalIgnoreCase);
+        return kept.ToDictionary(p => p.Key, p => p.Value.Annotation, PathSpellings.Comparer);
     }
 
     /// <summary>Distinct tags across all files, for pick lists / autocomplete.</summary>
@@ -179,14 +194,19 @@ public sealed class AnnotationStore
         var added = cleanTags.Where(t => !existing.Any(e => Ci.Equals(e, t))).ToList();
 
         var p = _db.Provider;
+        // Kept by the path without the prefix; a row under its other spelling (a library made before, or a tile in a folder
+        // kept with it) is replaced: one row a file (0.9.3 review round 29).
+        var spellings = PathSpellings.Of(path);
+        var key = spellings[0];
 
-        // Nothing left to store → remove the row (FunkyORM requires a transaction for deletes).
+        // Nothing left to store → remove the rows (FunkyORM requires a transaction for deletes).
         if (cleanTags.Count == 0 && cleanNote.Length == 0)
         {
             p.BeginTransaction();
             try
             {
-                p.Delete<AnnotationRow>(a => a.Path == path);
+                foreach (var spelling in spellings)
+                    p.Delete<AnnotationRow>(a => a.Path == spelling);
                 p.CommitTransaction();
             }
             catch
@@ -197,19 +217,31 @@ public sealed class AnnotationStore
             return;
         }
 
-        // Upsert keyed by path (string [Key]): update in place, else insert.
+        // Upsert keyed by path (string [Key]): update in place, else insert; then the other spelling's row goes.
         var json = JsonSerializer.Serialize(cleanTags);
         var now = DateTime.UtcNow.Ticks;
-        if (p.Get<AnnotationRow>(path) is { } row)
+        p.BeginTransaction();
+        try
         {
-            row.Tags = json;
-            row.Note = cleanNote;
-            row.UpdatedTicks = now;
-            p.Update(row);
+            if (p.Get<AnnotationRow>(key) is { } row)
+            {
+                row.Tags = json;
+                row.Note = cleanNote;
+                row.UpdatedTicks = now;
+                p.Update(row);
+            }
+            else
+            {
+                p.Insert(new AnnotationRow { Path = key, Tags = json, Note = cleanNote, UpdatedTicks = now });
+            }
+            foreach (var spelling in spellings.Skip(1))
+                p.Delete<AnnotationRow>(a => a.Path == spelling);
+            p.CommitTransaction();
         }
-        else
+        catch
         {
-            p.Insert(new AnnotationRow { Path = path, Tags = json, Note = cleanNote, UpdatedTicks = now });
+            p.RollbackTransaction();
+            throw;
         }
 
         if (added.Count > 0)

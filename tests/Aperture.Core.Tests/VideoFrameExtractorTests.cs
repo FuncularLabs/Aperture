@@ -3,10 +3,6 @@ using SkiaSharp;
 
 namespace Aperture.Core.Tests;
 
-/// <summary>
-/// Unit tests for the brightness helper that drives blackness-aware video frame selection.
-/// (The ffmpeg extraction itself is integration-only and verified against real clips.)
-/// </summary>
 /// <summary>Runs only where ffmpeg is found (REEL_FFMPEG, PATH, or beside the app): it isn't shipped.</summary>
 public sealed class FfmpegFactAttribute : FactAttribute
 {
@@ -17,6 +13,10 @@ public sealed class FfmpegFactAttribute : FactAttribute
     }
 }
 
+/// <summary>
+/// The brightness helper that drives blackness-aware video frame selection, and, where ffmpeg is found, an extraction at a
+/// path of 260 characters or more (0.9.3 review round 28). The rest of the ffmpeg extraction is verified against real clips.
+/// </summary>
 public class VideoFrameExtractorTests
 {
     [FfmpegFact]

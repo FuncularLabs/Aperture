@@ -343,40 +343,6 @@ public sealed class FileMoves(ApertureDatabase database)
         return length is > 0 and < 32_768 ? WithoutPrefix(new string(buffer, 0, (int)length)) : path;
     }
 
-    /// <summary>
-    /// The spelling a library keeps a folder's or a file's path in (0.9.3 review rounds 27–28): without the \\?\ the shell
-    /// gives a long one with, so one path has one spelling at rest; unless Windows' path calls would read it as another
-    /// without the prefix (a last name ending in a dot or a space, an earlier one in one dot, a "." or "..", a device's name:
-    /// "Trips." is read as "Trips", beside which a twin may stand), which keeps it, as written. Told by its text, and
-    /// Windows' reading of each name alone at a drive's root (text, but for a ~ in it, a look on C: for its long name).
-    /// </summary>
-    public static string KeptSpelling(string path)
-    {
-        var plain = WithoutPrefix(path);
-        return plain.Length != path.Length && ReadsAsWritten(plain) ? plain : path;
-    }
-
-    // Whether Windows' path calls read a drive's or a share's path as written: each name below its root not "." or "..";
-    // the last not ending in a dot or a space; one before it not ending in one dot after anything but a dot (as a recent
-    // folder's names are told: AppPrefsStore); none a device's name, read alone at C:\ (a device is read by its name, at
-    // any drive's root; a share's names are never read so, and refusing one there only keeps the prefix).
-    private static bool ReadsAsWritten(string path)
-    {
-        var root = Path.GetPathRoot(path) ?? "";
-        var names = path[root.Length..].Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-        for (var i = 0; i < names.Length; i++)
-        {
-            var name = names[i];
-            if (name is "." or "..")
-                return false;
-            if (i == names.Length - 1 ? name[^1] is '.' or ' ' : name[^1] == '.' && name[^2] != '.')
-                return false;
-            if (!IsReadOnItsDrive(@"C:\", name))
-                return false;
-        }
-        return true;
-    }
-
     // A drive's or a share's path without the \\?\ (or \\?\UNC\) that takes it as written; any other path as it is.
     public static string WithoutPrefix(string path)
     {
@@ -656,15 +622,23 @@ public sealed class FileMoves(ApertureDatabase database)
         connection.Dispose();
     }
 
+    // A path's spellings as a command's parameters, "(@f0, @f1)": the tags' rows it may be kept under (PathSpellings).
+    private static string Spellings(SqliteCommand command, string name, string path)
+    {
+        var spellings = PathSpellings.Of(path);
+        for (var i = 0; i < spellings.Count; i++)
+            command.Parameters.AddWithValue($"@{name}{i}", spellings[i]);
+        return "(" + string.Join(", ", spellings.Select((_, i) => $"@{name}{i}")) + ")";
+    }
+
     // Whether anything is kept under either path: if not, there's nothing to move, and no wait on a library a run holds
     // (review gate 1). A read (WAL): it never waits.
     private bool HasTags(string from, string to)
     {
         using var read = database.OpenMetadata();
         using var count = read.CreateCommand();
-        count.CommandText = "SELECT COUNT(*) FROM annotations WHERE path = @from OR path = @to;";
-        count.Parameters.AddWithValue("@from", from);
-        count.Parameters.AddWithValue("@to", to);
+        // Under either spelling of either path (PathSpellings: 0.9.3 review round 29).
+        count.CommandText = $"SELECT COUNT(*) FROM annotations WHERE path IN {Spellings(count, "f", from)} OR path IN {Spellings(count, "t", to)};";
         return Convert.ToInt64(count.ExecuteScalar()) > 0;
     }
 
@@ -727,10 +701,17 @@ public sealed class FileMoves(ApertureDatabase database)
             // What's under the new path was left by a file that was there once: this file's tags (or none) replace it.
             // Matched as the column matches (its NOCASE folds ASCII letters' case only), never by a wider fold: .NET's
             // takes "σ.jpg" and "ς.jpg" for one name where NTFS keeps two files, and round 20's took a neighbour's tags
-            // (round 21, D F-1). Rows the window takes for one path load as one (AnnotationStore.GetAll).
-            move.CommandText = "DELETE FROM annotations WHERE path = @to; UPDATE annotations SET path = @to WHERE path = @from;";
-            move.Parameters.AddWithValue("@from", from);
-            move.Parameters.AddWithValue("@to", to);
+            // (round 21, D F-1). Rows the window takes for one path load as one (AnnotationStore.GetAll). Either spelling of
+            // either path, with the \\?\ a long library folder is kept in or without it (0.9.3 review round 29): the newer of
+            // the old path's rows is the file's, and it's kept under the new path without the prefix.
+            var to0 = Spellings(move, "t", to);
+            var from0 = Spellings(move, "f", from);
+            move.CommandText =
+                $"DELETE FROM annotations WHERE path IN {to0}; " +
+                $"DELETE FROM annotations WHERE path IN {from0} AND rowid <> " +
+                $"(SELECT rowid FROM annotations WHERE path IN {from0} ORDER BY updated_ticks DESC, rowid DESC LIMIT 1); " +
+                $"UPDATE annotations SET path = @to WHERE path IN {from0};";
+            move.Parameters.AddWithValue("@to", PathSpellings.Key(to));
             move.ExecuteNonQuery();
             long? staleId = null;
             if (item is not null)
