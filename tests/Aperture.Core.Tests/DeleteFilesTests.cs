@@ -1158,7 +1158,7 @@ public class DeleteFilesTests
     public void TheSummary_CountsTheFilesOfEachReason()
     {
         // Review round 42, D F-2 (X5: "a summary says how many and why, per file"): every summary asserted had at most one
-        // file a reason; a count of one for each (lens D's OWN-4) passed. Three in use of four: "• 2", not "• 1".
+        // file a reason; a count of one for each (lens D's OWN-4) passed. Two in use and one kept, of four: "• 2", not "• 1".
         var summary = MainViewModel.DeleteSummary([
             new FileDelete(@"C:\a.jpg", DeleteOutcome.Deleted),
             new FileDelete(@"C:\b.jpg", DeleteOutcome.InUse),

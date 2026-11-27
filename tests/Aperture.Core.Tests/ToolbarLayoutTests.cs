@@ -170,6 +170,31 @@ public class ToolbarLayoutTests
     }
 
     [Fact]
+    public void TheBoxIsNeverNarrowerThan200OnOneLine_AndThePillComesWhen200DoesntFit()
+    {
+        // Review round 43, D F-1 (T2: the box takes the room beside the actions "down to 200", and when not even 200 fits the
+        // bar is tight: the pill; lens D's probe): pinned from above only, any threshold from 74 to 253 passed (the one
+        // beside it, 120, passed the whole suite). Swept 5 at a time: never a box under 200 on one line, and the pill comes
+        // once 200 doesn't fit.
+        WithWindow(1300, v =>
+        {
+            double? box = null;
+            for (var w = 1300.0; w >= 1000; w -= 5)
+            {
+                v.Resize(w);
+                if (!v.Search.IsVisible)
+                {
+                    Assert.True(box is >= 200 and < 205, $"the pill at {w}, where a box of {box} fitted 5 wider");
+                    return;
+                }
+                box = v.Search.ActualWidth;
+                Assert.True(box >= 200, $"a box {box} wide on one line at {w}");
+            }
+            Assert.Fail("never a pill");
+        });
+    }
+
+    [Fact]
     public void AWideWindow_KeepsOneLine_AndTheFullSearchBox()
     {
         WithWindow(1400, v =>

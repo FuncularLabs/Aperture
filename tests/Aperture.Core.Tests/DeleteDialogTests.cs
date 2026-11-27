@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
 using Aperture.App;
 using Aperture.Core.Tests.Support;
 
@@ -7,7 +9,8 @@ namespace Aperture.Core.Tests;
 
 /// <summary>
 /// Delete's question (0.9.3 item 3, X2–X3): to the Recycle Bin, with a "Never ask again" box and Delete the default; for
-/// good, no box, and Cancel the default (Enter doesn't delete for good). Built, not shown.
+/// good, no box, and Cancel the default (Enter doesn't delete for good). Built; and shown modally off screen, its own
+/// buttons, Esc and close box pressed (review round 43, R N-1), as OnlineOnlyDialogTests does its sibling's.
 /// </summary>
 public class DeleteDialogTests
 {
@@ -56,6 +59,9 @@ public class DeleteDialogTests
             var dialog = new DeleteDialog(question);
 
             Assert.Equal("Permanently delete “beach.jpg”? This can't be undone.", Named<TextBlock>(dialog, "QuestionText").Text);
+            // X3's own wording for several (review round 43, D F-2: only the one-file form was asserted; the recycle
+            // question's is pinned both ways).
+            Assert.Equal("Permanently delete 3 files? This can't be undone.", new DeleteQuestion(Permanent: true, Count: 3, OnlyName: null).Text);
             Assert.Equal(question.Detail, Named<TextBlock>(dialog, "DetailText").Text);
             Assert.Equal(Visibility.Collapsed, Named<CheckBox>(dialog, "NeverAskCheck").Visibility);
             Assert.Equal(Visibility.Collapsed, Named<TextBlock>(dialog, "NeverAskNote").Visibility); // X3: nothing to turn back on
@@ -95,5 +101,93 @@ public class DeleteDialogTests
 
             Assert.Equal(new DeleteAnswer(false, false), dialog.Answer);
         });
+    }
+
+    // The dialog shown modally off screen, act run once it's drawn; closed after 10 s if act left it open (a failure).
+    private static DeleteDialog ShowModally(DeleteQuestion question, Action<DeleteDialog> act, out bool? result)
+    {
+        DeleteDialog? shown = null;
+        bool? dialogResult = null;
+        var leftOpen = false;
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            var dialog = new DeleteDialog(question)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false,
+            };
+            dialog.ContentRendered += (_, _) => dialog.Dispatcher.BeginInvoke(() => act(dialog), DispatcherPriority.Background);
+            var fallback = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Normal, (_, _) =>
+            {
+                leftOpen = true;
+                dialog.Close();
+            }, dialog.Dispatcher);
+            dialogResult = dialog.ShowDialog();
+            fallback.Stop();
+            shown = dialog;
+        });
+        Assert.False(leftOpen, "the dialog was still open 10 s on");
+        result = dialogResult;
+        return shown!;
+    }
+
+    private static void Click(DeleteDialog dialog, string name) =>
+        Named<Button>(dialog, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public void TheDeleteButton_AnswersGo_AndCloses(bool permanent, bool ticked, bool neverAsk)
+    {
+        // Review round 43, R N-1 (X2, X3; lens R's probe): the button pressed, not Choose called.
+        var dialog = ShowModally(new DeleteQuestion(permanent, 2, null), d =>
+        {
+            Named<CheckBox>(d, "NeverAskCheck").IsChecked = ticked;
+            Click(d, "DeleteButton");
+        }, out var result);
+
+        Assert.Equal(new DeleteAnswer(true, neverAsk), dialog.Answer);
+        Assert.True(result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheCancelButton_AnswersNo_AndForgetsTheTick(bool permanent)
+    {
+        // X2: Cancel never saves the tick; X3: it's a permanent delete's default, so it must never delete.
+        var dialog = ShowModally(new DeleteQuestion(permanent, 2, null), d =>
+        {
+            Named<CheckBox>(d, "NeverAskCheck").IsChecked = true;
+            Click(d, "CancelButton");
+        }, out var result);
+
+        Assert.Equal(new DeleteAnswer(false, false), dialog.Answer);
+        Assert.NotEqual(true, result);
+    }
+
+    [Fact]
+    public void Esc_AnswersNo()
+    {
+        var dialog = ShowModally(new DeleteQuestion(false, 2, null), d =>
+        {
+            Named<CheckBox>(d, "NeverAskCheck").IsChecked = true;
+            AccessKeyManager.ProcessKey(PresentationSource.FromVisual(d), "\x001B", false); // Esc: the Cancel button's (IsCancel)
+        }, out _);
+
+        Assert.Equal(new DeleteAnswer(false, false), dialog.Answer);
+    }
+
+    [Fact]
+    public void TheCloseBox_AnswersNo()
+    {
+        var dialog = ShowModally(new DeleteQuestion(false, 2, null), d =>
+        {
+            Named<CheckBox>(d, "NeverAskCheck").IsChecked = true;
+            d.Close();
+        }, out _);
+
+        Assert.Equal(new DeleteAnswer(false, false), dialog.Answer);
     }
 }
