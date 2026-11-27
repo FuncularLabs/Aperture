@@ -233,7 +233,7 @@ public class FolderNavTests
             using var disk = new TempDir();
             TestImages.Write(disk.Combine("Pictures", "a.jpg"), 32, 24);
             var library = new LibraryService(data.Path);
-            var root = library.AddRoot(@"\\?\" + disk.Combine("Pictures"), "Pictures");
+            var root = RootsKeptWithThePrefix.Add(library, disk.Combine("Pictures"), "Pictures");
             library.IndexRoot(root);
             var shown = new List<string>();
             var vm = new MainViewModel(library, new ThumbnailService(library)) { ShowInExplorer = shown.Add };

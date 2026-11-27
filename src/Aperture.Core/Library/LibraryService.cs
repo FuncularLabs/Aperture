@@ -188,10 +188,15 @@ public sealed class LibraryService : IDisposable
 
     public List<Root> GetRoots() => _roots.GetAll();
 
+    /// <summary>
+    /// Adds a folder, kept as its full path without the <c>\\?\</c> the shell gives a long one with in a process that isn't
+    /// long-path aware (Aperture.exe): one spelling of it everywhere (0.9.3 review round 27, R-1; .NET's path calls and the
+    /// shell read a long path without it). A folder kept with it before is read without it where its path is compared.
+    /// </summary>
     public Root AddRoot(string path, string alias, bool recursive = true) =>
         _roots.Add(new Root
         {
-            Path = Path.GetFullPath(path),
+            Path = FileMoves.WithoutPrefix(Path.GetFullPath(path)),
             Alias = alias,
             Recursive = recursive,
             AddedUtc = DateTime.UtcNow,

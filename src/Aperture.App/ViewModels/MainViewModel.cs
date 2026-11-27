@@ -1159,7 +1159,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     public IReadOnlyList<MoveChoice> MoveChoices(TileVm tile)
     {
-        var folders = ActionTargets(tile, onDisk: false).Select(t => Path.GetDirectoryName(t.FullPath) ?? "")
+        // The folders without the \\?\ a long library folder is kept in: one folder, whichever library folder shows its files
+        // (review round 27, D-3).
+        var folders = ActionTargets(tile, onDisk: false).Select(t => FileMoves.WithoutPrefix(Path.GetDirectoryName(t.FullPath) ?? ""))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var paths = MoveHistory.Choices(Prefs.Current.MoveDestinations, folders.Count == 1 ? folders[0] : null);
         var names = paths.Select(p => NameOf(p)).ToList();
@@ -1782,7 +1784,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (targets.Count == 0)
             return;
         // A recent folder (0.9.3 item 2), or one picked: with no history, Move to… picks at once.
-        var picked = recent ?? PickMoveDestination(FolderShown());
+        // The picker starts without the \\?\ a long library folder is kept in: it throws, before any window, for a start with
+        // it on (review round 27, D-1).
+        var picked = recent ?? PickMoveDestination(FolderShown() is { } shown ? FileMoves.WithoutPrefix(shown) : null);
         if (string.IsNullOrWhiteSpace(picked) || _closing)
             return;
         // The picker is the shell: in Aperture.exe, which isn't long-path aware, it gives a folder of 260 characters or more

@@ -65,7 +65,7 @@ public static class FolderLabels
     {
         public static Place Of(string path, FolderContext context)
         {
-            var folder = Trim(path ?? "");
+            var folder = Trim(FileMoves.WithoutPrefix(path ?? "")); // a library folder kept with \\?\: review round 27, R-3
             var parent = Path.GetDirectoryName(folder);
             if (string.IsNullOrEmpty(parent))
                 return new Place(folder, folder, folder); // a drive or a share itself: its path is its name

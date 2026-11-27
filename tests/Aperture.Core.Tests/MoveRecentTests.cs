@@ -388,8 +388,7 @@ public class MoveRecentTests
             TestImages.Write(photos.Combine("Photos", "b.jpg"), 32, 24);
             TestImages.Write(photos.Combine("Photos", "Trips", "t.jpg"), 32, 24);
             var library = new LibraryService(data.Path);
-            var root = library.AddRoot(@"\\?\" + photos.Combine("Photos"), "Photos");
-            Assert.StartsWith(@"\\?\", root.Path);
+            var root = RootsKeptWithThePrefix.Add(library, photos.Combine("Photos"), "Photos");
             library.IndexRoot(root);
             library.SaveAnnotation(@"\\?\" + photos.Combine("Photos", "a.jpg"), ["beach"], "a note");
             var store = AppPrefsStore.InMemory();

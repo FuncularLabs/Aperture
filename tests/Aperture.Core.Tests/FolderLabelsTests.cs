@@ -64,9 +64,19 @@ public class FolderLabelsTests
     [InlineData(@"C:\Users\Paul\iCloudDrive\Family\Pictures", "iCloud Drive")] // review round 21, D-3: each iCloud spelling
     [InlineData(@"C:\Users\Paul\iCloud Drive\Family\Pictures", "iCloud Drive")]
     [InlineData(@"G:\My Drive\Family\Pictures", "Google Drive")]
+    [InlineData(@"\\?\C:\Users\Paul\Box\Family\Pictures", "Box")] // review round 27, R-3: a library folder kept with \\?\
+    [InlineData(@"\\?\D:\Dropbox\Family\Pictures", "Dropbox")]
     public void TheCloudFolder_ByItsName(string path, string label)
     {
         Assert.Equal(["User profile", label], Labels(Paul, ("Pictures", @"C:\Users\Paul\Pictures"), ("Pictures", path)));
+    }
+
+    [Fact]
+    public void TheUserProfile_KeptWithThePrefix_IsTheUserProfile()
+    {
+        // Review round 27, R-3: a library folder kept with \\?\ is read without it: the profile is the profile, and a label
+        // that is a path is the path without it.
+        Assert.Equal(["User profile", "D:"], Labels(Paul, ("Pictures", @"\\?\C:\Users\Paul\Pictures"), ("Pictures", @"\\?\D:\Pictures")));
     }
 
     [Fact]

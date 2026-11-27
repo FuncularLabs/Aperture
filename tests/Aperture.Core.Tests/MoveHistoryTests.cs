@@ -86,4 +86,18 @@ public class MoveHistoryTests
         Assert.Equal([@"C:\B"], history.Select(h => h.Path));
         Assert.Same(history, MoveHistory.Drop(history, @"C:\Elsewhere")); // nothing to drop: the same list
     }
+
+    [Fact]
+    public void AFolderGivenWithThePrefix_IsTheFolderWithoutIt()
+    {
+        // Review rounds 26–27 (R-4): a folder of a library folder kept with \\?\ is recorded, dropped (found gone) and left out
+        // (the files are in it) as the folder without the prefix, the form the load keeps.
+        var recorded = MoveHistory.Record([], @"\\?\C:\Photos\Trips", 5);
+        var dropped = MoveHistory.Drop(Used((@"C:\Photos\Trips", 1, 1), (@"C:\B", 1, 2)), @"\\?\C:\Photos\Trips");
+        var offered = MoveHistory.Choices(Used((@"C:\Photos\Trips", 1, 1), (@"C:\B", 1, 2)), @"\\?\C:\Photos\Trips");
+
+        Assert.Equal([@"C:\Photos\Trips"], recorded.Select(h => h.Path));
+        Assert.Equal([@"C:\B"], dropped.Select(h => h.Path));
+        Assert.Equal([@"C:\B"], offered);
+    }
 }

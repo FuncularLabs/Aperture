@@ -67,8 +67,9 @@ public class DeleteFilesTests
             if (nested)
             {
                 var trips = Photos.Combine("Photos", "Trips");
-                Library.IndexRoot(Library.AddRoot(
-                    nestedSpelledOtherwise ? trips.ToUpperInvariant() : nestedInTheLongPathSpelling ? @"\\?\" + trips : trips, "Trips"));
+                Library.IndexRoot(nestedInTheLongPathSpelling
+                    ? RootsKeptWithThePrefix.Add(Library, trips, "Trips")
+                    : Library.AddRoot(nestedSpelledOtherwise ? trips.ToUpperInvariant() : trips, "Trips"));
             }
             Library.IndexStarting = root => Indexed.Add(root.Id);
             Vm = new MainViewModel(Library, new ThumbnailService(Library))
