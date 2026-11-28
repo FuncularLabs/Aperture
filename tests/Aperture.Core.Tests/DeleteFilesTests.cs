@@ -94,6 +94,25 @@ public class DeleteFilesTests
 
         public void Select(params string[] names) => Vm.SetSelectedItems(names.Select(Tile).ToList());
 
+        // F5, and the grid rebuilt from that read. The rebuild is debounced and computed off the UI thread, so a fixed wait
+        // read the grid as it was before the delete when a busy library held the pool's few threads (0.9.3's release job;
+        // here with DOTNET_PROCESSOR_COUNT=2).
+        public void ReadAgain()
+        {
+            var applied = 0;
+            void Count() => applied++;
+            Vm.ViewApplied += Count;
+            try
+            {
+                Vm.RefreshView();
+                Assert.True(Sta.PumpUntil(() => applied > 0 && !Vm.IsLoadingView, Wait), "the grid wasn't rebuilt from the read");
+            }
+            finally
+            {
+                Vm.ViewApplied -= Count;
+            }
+        }
+
         public void Delete(string tile, bool permanent = false)
         {
             (permanent ? Vm.DeletePermanentlyCommand : Vm.DeleteCommand).Execute(Tile(tile));
@@ -330,8 +349,7 @@ public class DeleteFilesTests
             try
             {
                 f.Delete("a.jpg");
-                f.Vm.RefreshView(); // F5: the rows read again, the row still there
-                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500));
+                f.ReadAgain(); // F5: the rows read again, the row still there
 
                 Assert.True(DbRows.Has(f.Library, "a.jpg"));                           // the library still has it…
                 Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");            // …the grid doesn't show it
@@ -345,8 +363,7 @@ public class DeleteFilesTests
             }
 
             Assert.True(Sta.PumpUntil(() => !DbRows.Has(f.Library, "a.jpg"), Wait), "the row wasn't removed once free");
-            f.Vm.RefreshView();
-            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+            f.ReadAgain();
             Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
             Assert.Contains(f.Tiles, t => t.FileName == "b.jpg");
         });
@@ -431,8 +448,7 @@ public class DeleteFilesTests
             }
 
             Assert.True(Sta.PumpUntil(() => f.Tiles.Any(t => t.FileName == "a.jpg"), Wait), "the restored file stays hidden");
-            f.Vm.RefreshView();
-            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(300));
+            f.ReadAgain();
             Assert.Contains(f.Tiles, t => t.FileName == "a.jpg");
         });
     }
@@ -477,8 +493,7 @@ public class DeleteFilesTests
             using (HoldTheLibrary(f.Library))
             {
                 f.Delete("t.jpg");
-                f.Vm.RefreshView();
-                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500));
+                f.ReadAgain();
                 var again = f.Vm.FolderTree.Single();
                 again.IsExpanded = true;
 
