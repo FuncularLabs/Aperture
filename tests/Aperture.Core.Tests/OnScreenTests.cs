@@ -1,0 +1,198 @@
+using System.Windows;
+using System.Windows.Interop;
+using Aperture.Core.Tests.Support;
+
+namespace Aperture.Core.Tests;
+
+/// <summary>
+/// The suite's rule that nothing a test shows is on a monitor or activated (<see cref="OnScreen"/>; review round 46, R F-1
+/// and D F-1), and its watch in <see cref="Sta.Run(Action)"/>. None of these shows anything on a monitor or activates a
+/// window: a window "on a monitor" or "active" is the watch's own look, given.
+/// </summary>
+public class OnScreenTests
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+
+    private static Window OffScreenWindow() => new()
+    {
+        Width = 200, Height = 100, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
+        ShowActivated = false, ShowInTaskbar = false,
+    };
+
+    private static void ShowsAWindowOffScreen()
+    {
+        var window = OffScreenWindow();
+        try
+        {
+            window.Show();
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(100));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Fact]
+    public void ARectangleOffEveryMonitor_IsOnNone_AndOneAtTheOrigin_IsOnTheMainOne()
+    {
+        Assert.False(OnScreen.OnAMonitor(new OnScreen.Rect(-20000, -20000, -19800, -19900)));
+        Assert.True(OnScreen.OnAMonitor(new OnScreen.Rect(0, 0, 10, 10))); // the main monitor's top-left is (0, 0)
+    }
+
+    [Fact]
+    public void AWindowShownOffScreen_OrMadeOnAMonitorButNeverShown_IsntShown()
+    {
+        Sta.Run(() =>
+        {
+            var off = OffScreenWindow();
+            var hidden = new Window
+            {
+                Width = 200, Height = 100, WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0,
+                ShowActivated = false, ShowInTaskbar = false,
+            };
+            try
+            {
+                off.Show();
+                var shown = new WindowInteropHelper(off).Handle;
+                Assert.True(off.IsVisible);
+                Assert.False(OnScreen.Shown(shown));
+
+                var made = new WindowInteropHelper(hidden).EnsureHandle(); // its window made, at (0, 0), and never shown
+                Assert.True(OnScreen.OnAMonitor(OnScreen.RectOf(made)), $"made at {OnScreen.RectOf(made)}");
+                Assert.False(OnScreen.Shown(made));
+            }
+            finally
+            {
+                off.Close();
+                hidden.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void TheWatch_SaysAWindowItsLookFindsShown_WhileTheDispatcherRuns()
+    {
+        Sta.Run(() =>
+        {
+            var all = OnScreen.Watch(_ => true);
+            var none = OnScreen.Watch(_ => false);
+            ShowsAWindowOffScreen(); // shown while the dispatcher runs, and closed again before the watches stop
+            Assert.StartsWith("showed Window at (", all.Stop());
+            Assert.Null(none.Stop());
+
+            var window = OffScreenWindow();
+            try
+            {
+                var stopped = OnScreen.Watch(_ => true);
+                window.Show();
+                Assert.StartsWith("showed Window at (", stopped.Stop()); // it looks once more as it stops
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void AWindowShownNotActivated_IsntThisThreadsActiveWindow()
+    {
+        Sta.Run(() =>
+        {
+            var window = OffScreenWindow();
+            try
+            {
+                window.Show();
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(100));
+                Assert.True(window.IsVisible);
+                Assert.False(window.IsActive);
+                Assert.Equal(IntPtr.Zero, OnScreen.ActiveWindow());
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void TheWatch_SaysAWindowItsLookFindsActive()
+    {
+        Sta.Run(() =>
+        {
+            var window = OffScreenWindow();
+            try
+            {
+                window.Show();
+                var handle = new WindowInteropHelper(window).Handle;
+                var active = OnScreen.Watch(_ => false, () => handle);
+                var none = OnScreen.Watch(_ => false, () => IntPtr.Zero);
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(100));
+                Assert.Equal("activated Window", active.Stop());
+                Assert.Null(none.Stop());
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void TheWatch_LooksOnlyAtItsOwnThreadsWindows()
+    {
+        using var shown = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        var other = Task.Run(() => Sta.Run(() =>
+        {
+            var window = OffScreenWindow();
+            try
+            {
+                window.Show();
+                shown.Set();
+                Sta.PumpUntil(() => done.IsSet, Wait);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }));
+        try
+        {
+            Sta.Run(() =>
+            {
+                Assert.True(shown.Wait(Wait));
+                var watch = OnScreen.Watch(_ => true);
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(100));
+                Assert.Null(watch.Stop()); // the other thread's window, shown all the while, isn't this thread's
+            });
+        }
+        finally
+        {
+            done.Set();
+            other.GetAwaiter().GetResult();
+        }
+    }
+
+    [Fact]
+    public void ATestThatShowedSomethingOnAMonitor_Fails_AndSaysWhatElseFailed()
+    {
+        var failed = Assert.Throws<Xunit.Sdk.XunitException>(() => Sta.Run(ShowsAWindowOffScreen, shown: _ => true));
+        Assert.Contains("showed Window at (", failed.Message);
+        Assert.Null(failed.InnerException);
+        var activated = Assert.Throws<Xunit.Sdk.XunitException>(() =>
+            Sta.Run(ShowsAWindowOffScreen, shown: _ => false, active: () => (IntPtr)1));
+        Assert.Contains("activated a window", activated.Message);
+
+        Sta.Run(ShowsAWindowOffScreen, shown: _ => false);
+        Sta.Run(ShowsAWindowOffScreen); // off screen: the suite's own look passes it
+
+        var both = Assert.Throws<Xunit.Sdk.XunitException>(() => Sta.Run(() =>
+        {
+            ShowsAWindowOffScreen();
+            throw new InvalidOperationException("its own failure");
+        }, shown: _ => true));
+        Assert.Equal("its own failure", both.InnerException?.Message);
+    }
+}

@@ -3,20 +3,33 @@ using System.Windows.Threading;
 
 namespace Aperture.Core.Tests.Support;
 
-/// <summary>Runs a test body on its own STA thread, as WPF elements require, and rethrows what it throws.</summary>
+/// <summary>
+/// Runs a test body on its own STA thread, as WPF elements require, and rethrows what it throws. A body that showed
+/// anything on a monitor (a window, a dialog, a popup), or activated a window, fails, whatever else it did
+/// (<see cref="OnScreen"/>).
+/// </summary>
 public static class Sta
 {
-    public static void Run(Action body)
+    public static void Run(Action body) => Run(body, shown: null);
+
+    /// <summary>As <see cref="Run(Action)"/>, with the watch's own looks (<see cref="OnScreen.Watch"/>; the watch's tests).</summary>
+    internal static void Run(Action body, Func<IntPtr, bool>? shown, Func<IntPtr>? active = null)
     {
         ExceptionDispatchInfo? failure = null;
+        string? seen = null;
         var thread = new Thread(() =>
         {
+            var watch = OnScreen.Watch(shown, active);
             try { body(); }
             catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
+            finally { seen = watch.Stop(); }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
+        if (seen is not null)
+            throw new Xunit.Sdk.XunitException($"The test {seen}: everything a test shows stays off screen, not activated",
+                failure?.SourceException);
         failure?.Throw();
     }
 

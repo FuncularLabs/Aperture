@@ -26,7 +26,8 @@ public static class CaseSensitiveFolder
             using var process = Process.Start(start)!;
             var output = process.StandardOutput.ReadToEndAsync();
             var errors = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(10_000))
+            // A minute: a slow fsutil isn't "Windows won't" (review round 46, D F-4: under heavy load it outlived 10 s).
+            if (!process.WaitForExit(60_000))
             {
                 process.Kill(entireProcessTree: true);
                 return false;

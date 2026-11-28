@@ -1920,7 +1920,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Where Delete's question is put before it's shown; unset, over its owner (as the dialog says). Settable for tests: off
-    /// screen and not activated, as every window the tests show (review round 45, R N-1).
+    /// screen and not activated (review round 45, R N-1).
     /// </summary>
     internal Action<System.Windows.Window>? PlaceQuestion { get; set; }
 

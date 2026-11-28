@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -77,6 +78,10 @@ public class ToolbarLayoutTests
             {
                 window.Show();
                 Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView, Wait));
+                KeepThePicksShut(window);
+                // No real focus: in a window that isn't active it activates it, and it took the keyboard from whatever the
+                // user was typing in, for up to 51 s (review round 46, D F-1). The tests that read it set their own.
+                window.FocusSearchBox = () => { };
                 Settle();
                 body(new View { Window = window, Vm = vm });
             }
@@ -87,6 +92,19 @@ public class ToolbarLayoutTests
                 library.ShutdownAsync().GetAwaiter().GetResult();
             }
         });
+    }
+
+    // The tag picks' popup shows as QuickPicksOpen says (asserted here, for every test); then it's kept shut, as WPF keeps a
+    // popup on the screen whatever its window's place (review round 46, R F-1: it flashed up, topmost, on this PC's left
+    // monitor). What the tests read of the picks is the flag, the panel's width and the popup's offset; none needs it open.
+    private static void KeepThePicksShut(MainWindow window)
+    {
+        var popup = (Popup)window.FindName("QuickPicksPopup");
+        var binding = BindingOperations.GetBinding(popup, Popup.IsOpenProperty);
+        Assert.Equal(nameof(MainViewModel.QuickPicksOpen), binding?.Path.Path);
+        Assert.Equal(BindingMode.OneWay, binding!.Mode);
+        Assert.True(binding.Source is null && binding.ElementName is null && binding.RelativeSource is null); // the view model's
+        BindingOperations.ClearBinding(popup, Popup.IsOpenProperty);
     }
 
     private static void AssertNothingCutOffOrCovered(View v, double width)
@@ -243,9 +261,8 @@ public class ToolbarLayoutTests
             Assert.False(v.Pill.IsVisible);
             AssertNothingCutOffOrCovered(v, 800); // the actions make room (they wrap)
 
-            // Focus leaves the box, and the blur's own entry point runs.
+            // Focus leaves the box (no real focus: see WithWindow), and the blur's own entry point runs.
             focused = false;
-            ((UIElement)v.Window.FindName("ItemsList")).Focus();
             v.Window.SearchBlurred();
             Settle();
             Assert.False(v.Search.IsVisible);
@@ -550,7 +567,8 @@ public class ToolbarLayoutTests
                 v.Vm.OpenQuickPicks();
                 Settle();
                 Assert.True(v.Vm.QuickPicksOpen);
-                Keyboard.ClearFocus(); // another window takes activation meanwhile: the picks stay open all the same
+                // The real focus isn't in the box (see WithWindow; clearing it activated the window, review round 46): the
+                // picks stay open all the same, as they do when another window takes activation meanwhile.
 
                 placed = 0;
                 v.Resize(1000);
@@ -593,6 +611,7 @@ public class ToolbarLayoutTests
             v.Window.SearchFocused = () => true; // held (see the class's note)
             v.Vm.OpenQuickPicks(); // what the box's focus does
             Settle();
+            Assert.False(popup.IsOpen); // kept shut (see KeepThePicksShut)
 
             // Read as they opened (a blur from another window's activation may close them since: review round 4, D-1).
             Assert.True(widthWhenOpened >= 120, $"the picks opened against a box {widthWhenOpened} wide");

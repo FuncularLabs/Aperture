@@ -200,10 +200,11 @@ public class DeleteDialogTests
     private sealed class Asked
     {
         public bool Found, OverItsOwner, OffScreen, Active, LeftOpen;
+        public Exception? PressFailed;
     }
 
-    // As every window the tests show: off screen and not activated (review round 45, R N-1: placed over an off-screen owner,
-    // Windows put the question on the nearest monitor, activated).
+    // Off screen and not activated (review round 45, R N-1: placed over an off-screen owner, Windows put the question on the
+    // nearest monitor, activated). Sta.Run fails a test that shows anything on a monitor (review round 46, R F-1).
     private static void OffScreen(Window window)
     {
         window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -220,38 +221,67 @@ public class DeleteDialogTests
         return owner;
     }
 
-    // Runs act on the first Delete question this thread shows, once it's shown; any still open 10 s on is closed and the
-    // test fails, rather than holding the run (review round 45, R N-2: the look stopped once the question was found, and a
-    // press that left it open hung the run). Only this thread's: the presentation sources are the process's.
-    private static DispatcherTimer PressWhenShown(Window owner, Action<DeleteDialog> act, Asked asked)
+    // Runs act on the first Delete question this thread shows, once it's shown, until stopped. A press that throws is kept
+    // (the test fails on it) and the question closed; one still open 10 s after it was shown is closed, and the test fails;
+    // and so is one still open when the test stops it (review round 45, R N-2: a press that left it open hung the run;
+    // round 46, D F-2: a press that threw, inside the question's own loop, went to Delete's discarded task and left the
+    // question open, and the test passed; and the look stopped 10 s on if nothing was shown yet, so a question shown later
+    // would have held the run). Only this thread's: the presentation sources are the process's.
+    private sealed class Presser(DispatcherTimer timer, Asked asked)
     {
-        var started = DateTime.UtcNow;
-        return new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (s, _) =>
+        public void Stop()
         {
-            var shown = PresentationSource.CurrentSources.OfType<PresentationSource>().Where(p => p.CheckAccess())
-                .Select(p => p.RootVisual).OfType<DeleteDialog>().Where(d => d.IsVisible).ToList();
+            timer.Stop();
+            var open = OpenQuestions();
+            if (open.Count > 0)
+                asked.LeftOpen = true;
+            foreach (var question in open)
+                question.Close();
+        }
+    }
+
+    private static List<DeleteDialog> OpenQuestions() =>
+        [.. PresentationSource.CurrentSources.OfType<PresentationSource>().Where(p => p.CheckAccess())
+            .Select(p => p.RootVisual).OfType<DeleteDialog>().Where(d => d.IsVisible)];
+
+    private static Presser PressWhenShown(Window owner, Action<DeleteDialog> act, Asked asked)
+    {
+        DateTime? shownAt = null;
+        var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) =>
+        {
+            var shown = OpenQuestions();
             if (!asked.Found && shown.Count > 0)
             {
                 var dialog = shown[0];
                 asked.Found = true;
+                shownAt = DateTime.UtcNow;
                 asked.OverItsOwner = ReferenceEquals(dialog.Owner, owner);
                 asked.OffScreen = dialog.Left <= -10000 && dialog.Top <= -10000;
                 asked.Active = dialog.IsActive; // it mustn't take the keyboard from whatever the user is typing in
-                act(dialog);
+                try
+                {
+                    act(dialog);
+                }
+                catch (Exception ex)
+                {
+                    asked.PressFailed = ex;
+                    dialog.Close();
+                }
             }
-            else if (DateTime.UtcNow - started > TimeSpan.FromSeconds(10))
+            else if (shownAt is { } at && DateTime.UtcNow - at > TimeSpan.FromSeconds(10) && shown.Count > 0)
             {
-                ((DispatcherTimer)s!).Stop();
-                asked.LeftOpen = shown.Count > 0;
+                asked.LeftOpen = true;
                 foreach (var open in shown)
                     open.Close();
             }
         }, owner.Dispatcher);
+        return new Presser(timer, asked);
     }
 
     private static void AssertAsked(Asked asked)
     {
-        Assert.False(asked.LeftOpen, "the question was still open 10 s on");
+        Assert.True(asked.PressFailed is null, $"the press failed: {asked.PressFailed?.Message}");
+        Assert.False(asked.LeftOpen, "the question was left open (10 s on, or when the test ended)");
         Assert.True(asked.Found, "no question was shown");
         Assert.True(asked.OverItsOwner, "the question isn't over its owner");
         Assert.True(asked.OffScreen, "the question was put on screen");
@@ -295,6 +325,50 @@ public class DeleteDialogTests
 
         AssertAsked(asked);
         Assert.Equal(new DeleteAnswer(go, neverAsk), answer);
+    }
+
+    [Fact]
+    public void ThePressHarness_FailsAPressThatThrew_AndAQuestionLeftOpen_ClosingEach()
+    {
+        // Review round 46, D F-2: a press that threw inside the question's own loop left the question open, and the test
+        // passed. Kept, and the question closed; and a question still open when the harness stops is closed, and kept.
+        var threw = new Asked();
+        var idle = new Asked();
+        bool? stillShown = null;
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            var owner = OwnerOffScreen();
+            try
+            {
+                var press = PressWhenShown(owner, _ => throw new InvalidOperationException("not pressable"), threw);
+                try
+                {
+                    MainViewModel.AskDeleteWithDialog(new DeleteQuestion(false, 2, null), owner, OffScreen); // returns: closed
+                }
+                finally
+                {
+                    press.Stop();
+                }
+
+                var question = new DeleteDialog(new DeleteQuestion(false, 2, null)) { Owner = owner };
+                OffScreen(question);
+                var pressesNothing = PressWhenShown(owner, _ => { }, idle);
+                question.Show();
+                Assert.True(Sta.PumpUntil(() => idle.Found, TimeSpan.FromSeconds(10)));
+                pressesNothing.Stop();
+                stillShown = question.IsVisible;
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+
+        Assert.Equal("not pressable", threw.PressFailed?.Message);
+        Assert.False(threw.LeftOpen);
+        Assert.True(idle.LeftOpen);
+        Assert.False(stillShown);
     }
 
     // Deletes for real (the test's own temp file only, refusing any other path), counting its calls.
@@ -379,5 +453,33 @@ public class DeleteDialogTests
         Assert.Equal(deleted ? 1 : 0, calls);
         Assert.Equal(deleted, gone);
         Assert.Equal(!deleted, askAfter); // the tick kept with Delete only
+    }
+
+    [Fact]
+    public void InTheApp_DeletesQuestionIsTheWindowsOwn_PutOverItsOwner()
+    {
+        // Review round 46, R F-2 (X2; "unset in the app: over its owner, as before"): every test that reaches the question
+        // sets its own placement or question, so the app's own were read by none: a test's placement left as the default
+        // (the question at −20000, the main window disabled behind it, no key reaching it) or the dialog no longer centred
+        // over its owner passed every test. Built, never shown.
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            using var data = new TempDir();
+            var library = new LibraryService(data.Path);
+            var vm = new MainViewModel(library, new ThumbnailService(library));
+            try
+            {
+                Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView, TimeSpan.FromSeconds(20)));
+                Assert.Null(vm.ConfirmDelete);
+                Assert.Null(vm.PlaceQuestion);
+                Assert.Equal(WindowStartupLocation.CenterOwner, new DeleteDialog(new DeleteQuestion(false, 2, null)).WindowStartupLocation);
+            }
+            finally
+            {
+                vm.PrepareForClose();
+                library.ShutdownAsync().GetAwaiter().GetResult();
+            }
+        });
     }
 }
