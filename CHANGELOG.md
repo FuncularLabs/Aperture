@@ -5,6 +5,8 @@ All notable changes to Aperture Image Browser are documented here. The format fo
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-11-27
+
 ### Added
 - **Delete.** Right-click a photo or video (or several selected) and choose **Delete** to send
   the files to the Recycle Bin. Aperture asks first; tick **Never ask again** to stop it asking,
