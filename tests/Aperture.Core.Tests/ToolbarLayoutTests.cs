@@ -187,7 +187,7 @@ public class ToolbarLayoutTests
         return lines.Count;
     }
 
-    [Fact]
+    [WideScreenFact(1300)]
     public void TheBoxIsNeverNarrowerThan200OnOneLine_AndThePillComesWhen200DoesntFit()
     {
         // Review round 43, D F-1 (T2: the box takes the room beside the actions "down to 200", and when not even 200 fits the
@@ -219,7 +219,7 @@ public class ToolbarLayoutTests
         });
     }
 
-    [Fact]
+    [WideScreenFact(1400)]
     public void AWideWindow_KeepsOneLine_AndTheFullSearchBox()
     {
         WithWindow(1400, v =>
@@ -405,7 +405,7 @@ public class ToolbarLayoutTests
     public void ThePillRule(bool tight, bool hasText, bool wanted, bool focused, bool pill) =>
         Assert.Equal(pill, MainWindow.ShowsSearchPill(tight, hasText, wanted, focused)); // review round 1, D-2a
 
-    [Fact]
+    [WideScreenFact(1400)]
     public void AFocusedEmptyBox_StaysABox_WhenTheBarTurnsTight()
     {
         WithWindow(1400, v =>
@@ -423,7 +423,7 @@ public class ToolbarLayoutTests
         });
     }
 
-    [Fact]
+    [WideScreenFact(1280)]
     public void TheDefaultWidth_KeepsABox_OnOneLine()
     {
         // Review round 1 (R, a note for Paul): at the window's default width the full box didn't fit beside the actions,
@@ -438,7 +438,7 @@ public class ToolbarLayoutTests
         });
     }
 
-    [Theory]
+    [WideScreenTheory(1600)]
     [InlineData(1600, 280, 280)] // room to spare: its most
     [InlineData(1400, 161, 279)] // what's left beside the full box
     [InlineData(1000, 160, 160)] // a tight bar: exactly its allowance
@@ -474,7 +474,7 @@ public class ToolbarLayoutTests
         });
     }
 
-    [Fact]
+    [WideScreenFact(1600)]
     public void ALongSyncStatusOnAWideWindow_KeepsTheFullBox()
     {
         // Review round 1, D-2b: the status's cap keeps a long folder name from pushing a wide window's search into a pill.
