@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using Aperture.Core.Tests.Support;
 
@@ -18,6 +20,31 @@ public class OnScreenTests
         Width = 200, Height = 100, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
         ShowActivated = false, ShowInTaskbar = false,
     };
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    // A popup's window as WPF makes one (review round 47, R R-2): a presentation source that isn't a Window, a WS_POPUP
+    // tool window that's never activated, shown without activating it; off screen here.
+    private static HwndSource APopupsWindowOffScreen()
+    {
+        var source = new HwndSource(new HwndSourceParameters("a popup's window")
+        {
+            PositionX = -20000, PositionY = -20000, Width = 120, Height = 40,
+            WindowStyle = unchecked((int)0x80000000),        // WS_POPUP
+            ExtendedWindowStyle = 0x08000000 | 0x00000080,   // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+        })
+        {
+            RootVisual = new Border { Width = 120, Height = 40 },
+        };
+        ShowWindow(source.Handle, 4); // SW_SHOWNOACTIVATE
+        return source;
+    }
 
     private static void ShowsAWindowOffScreen()
     {
@@ -91,6 +118,30 @@ public class OnScreenTests
             finally
             {
                 window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void TheWatch_SeesAPopupsWindow_NotOnlyWindows()
+    {
+        // Review round 47, R R-2: every other test of the watch shows a Window, so a watch that looked at Windows only
+        // (lens R's R-own-3) passed them all; round 46's case was a popup's.
+        Sta.Run(() =>
+        {
+            var popup = APopupsWindowOffScreen();
+            try
+            {
+                var all = OnScreen.Watch(_ => true);
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(100));
+                Assert.StartsWith("showed Border at (", all.Stop());
+                Assert.True(IsWindowVisible(popup.Handle));
+                Assert.False(OnScreen.Shown(popup.Handle)); // shown, off every monitor
+                Assert.Equal(IntPtr.Zero, OnScreen.ActiveWindow());
+            }
+            finally
+            {
+                popup.Dispose();
             }
         });
     }

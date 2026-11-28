@@ -8,11 +8,14 @@ namespace Aperture.Core.Tests.Support;
 /// <summary>
 /// The suite's rule for what its tests show (windows, dialogs, popups): nothing on a monitor, so nothing flashes up over
 /// the user's work or takes a click meant for it; and nothing activated, so nothing takes the keyboard from what the user
-/// is typing in. <see cref="Sta.Run(Action)"/> watches every STA test with <see cref="Watch"/> and fails one that broke
+/// is typing in. <see cref="Sta.Run(Action)"/> watches every STA test with <see cref="Watch"/> and fails one seen to break
 /// either (review round 46: the tag picks' popup, which WPF keeps on the screen whatever its window's place, flashed up
-/// topmost on this PC's left monitor 3–4 times a run, R F-1 / D F-1; and a test's real focus in the search box activated
-/// its window, which then held the keyboard for up to 51 s, D F-1). Activated is the thread's own active window, set
-/// whether or not Windows then lets it take the keyboard (that depends on how long the user has been idle).
+/// topmost on this PC's left monitor 3–4 times a run, R F-1 / D F-1; and the toolbar tests' window, activated, held the
+/// keyboard for up to 51 s, D F-1: Keyboard.ClearFocus activated it, the watch's first run). Activated is the thread's own
+/// active window, set whether or not Windows then lets it take the keyboard (that depends on how long the user has been
+/// idle). Seen means while the test's dispatcher runs (every 10 ms) and as the test ends: a window shown and closed again,
+/// or activated and let go, with no pumping between, isn't seen (review round 47, R R-1). Every test that shows a window
+/// pumps while it's up.
 /// </summary>
 public static class OnScreen
 {
@@ -50,8 +53,8 @@ public static class OnScreen
     }
 
     /// <summary>
-    /// Watches this thread's windows (its presentation sources: windows, dialogs, popups) while its dispatcher runs, until
-    /// <see cref="Watcher.Stop"/>. <paramref name="shown"/> says whether a window is shown on a monitor, and
+    /// Watches this thread's windows (its presentation sources: windows, dialogs, popups) while its dispatcher runs, every
+    /// 10 ms, and once more at <see cref="Watcher.Stop"/>. <paramref name="shown"/> says whether a window is shown on a monitor, and
     /// <paramref name="active"/> which of this thread's windows is active (tests of the watch give their own); unset,
     /// <see cref="Shown"/> and <see cref="ActiveWindow"/>.
     /// </summary>

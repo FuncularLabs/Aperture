@@ -4,9 +4,9 @@ using System.Windows.Threading;
 namespace Aperture.Core.Tests.Support;
 
 /// <summary>
-/// Runs a test body on its own STA thread, as WPF elements require, and rethrows what it throws. A body that showed
-/// anything on a monitor (a window, a dialog, a popup), or activated a window, fails, whatever else it did
-/// (<see cref="OnScreen"/>).
+/// Runs a test body on its own STA thread, as WPF elements require, and rethrows what it throws. A body seen to show
+/// anything on a monitor (a window, a dialog, a popup), or to activate a window, fails, whatever else it did: seen while
+/// its dispatcher runs and as it ends (<see cref="OnScreen"/>).
 /// </summary>
 public static class Sta
 {

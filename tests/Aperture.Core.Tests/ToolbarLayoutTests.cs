@@ -79,8 +79,8 @@ public class ToolbarLayoutTests
                 window.Show();
                 Assert.True(Sta.PumpUntil(() => !vm.IsLoadingView, Wait));
                 KeepThePicksShut(window);
-                // No real focus: in a window that isn't active it activates it, and it took the keyboard from whatever the
-                // user was typing in, for up to 51 s (review round 46, D F-1). The tests that read it set their own.
+                // No real focus (review round 46, D F-1: these tests' window, activated, held the keyboard from whatever the
+                // user was typing in for up to 51 s; Keyboard.ClearFocus activated it). The tests that read it set their own.
                 window.FocusSearchBox = () => { };
                 Settle();
                 body(new View { Window = window, Vm = vm });
