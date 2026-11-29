@@ -5,6 +5,8 @@ All notable changes to Aperture Image Browser are documented here. The format fo
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-11-29
+
 ### Added
 - **Show everything inside.** Right-click any folder and tick **Show everything inside** to see
   the photos and videos in all of its subfolders too, sorted and grouped by date together, so
@@ -41,6 +43,10 @@ All notable changes to Aperture Image Browser are documented here. The format fo
 - **Folders below a folder named `NUL`** (made from WSL or a Mac) can now be chosen in Move to.
 - **A file Aperture can't read** shows "Can't read this file" on its tile instead of an empty
   square, and a file that's locked while its thumbnail is made no longer closes Aperture.
+
+### Known issues
+- A photo named after someone called Sam (or Pict, Imag, Cimg) with a number joined to the name,
+  such as `Sam1.jpg` or `Sam_2.jpg`, is read as a camera's file name and shows no name line.
 
 ## [0.9.3] - 2026-11-27
 
