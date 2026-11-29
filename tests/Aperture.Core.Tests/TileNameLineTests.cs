@@ -63,6 +63,23 @@ public class TileNameLineTests
     }
 
     [Fact]
+    public void ACameraPrefixMixedInTheView_ShowsItsName_AndOneCamerasAlone_DoesNt()
+    {
+        // 0.9.4 item 6 (Paul's answer B): SAM_ is a stamp in a view of one camera, a name in a view that mixes cameras.
+        WithGrid(["SAM_0001.jpg", "SAM_0002.jpg"], (vm, tiles) =>
+        {
+            Assert.All(tiles, t => Assert.Equal("", t.NameLine));
+            Assert.False(vm.TilesShowNames);
+        });
+        WithGrid(["SAM_0001.jpg", "IMG_0002.jpg"], (vm, tiles) =>
+        {
+            Assert.Equal("SAM_0001.jpg", tiles.Single(t => t.FileName == "SAM_0001.jpg").NameLine);
+            Assert.Equal("", tiles.Single(t => t.FileName == "IMG_0002.jpg").NameLine);
+            Assert.True(vm.TilesShowNames);
+        });
+    }
+
+    [Fact]
     public void NoNameToShow_NoLine()
     {
         WithGrid(["2026-11-14 18.36.12.jpg", "IMG_20261114_183613.jpg"], (vm, tiles) =>

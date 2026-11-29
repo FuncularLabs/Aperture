@@ -719,6 +719,12 @@ public class FileMovesTests : IDisposable
     [InlineData(5, MoveOutcome.AccessDenied)]
     [InlineData(32, MoveOutcome.InUse)] // a sharing violation
     [InlineData(1, MoveOutcome.Failed)]
+    [InlineData(53, MoveOutcome.DestinationGone)]   // 0.9.4 item 8: the share dropped as it moved (M3)
+    [InlineData(59, MoveOutcome.DestinationGone)]
+    [InlineData(64, MoveOutcome.DestinationGone)]
+    [InlineData(67, MoveOutcome.DestinationGone)]
+    [InlineData(1231, MoveOutcome.DestinationGone)]
+    [InlineData(1236, MoveOutcome.DestinationGone)]
     public void ARenameWindowsRefusesOtherwise_IsSaid_AndNothingIsCopied(int error, MoveOutcome outcome)
     {
         // Round 15: only "not the same device" makes a copy; any other refusal is the move's answer.
@@ -734,6 +740,17 @@ public class FileMovesTests : IDisposable
         Assert.True(File.Exists(a));
         Assert.Empty(Directory.EnumerateFileSystemEntries(_to));
         Assert.Equal(["trip"], _tags.Get(a).Tags);
+    }
+
+    [Fact]
+    public void ANetworkError_WithTheFileGoneFromWhereItWas_IsntTheFolderGone()
+    {
+        // M3's neighbour: the folder gone only while the file is still where it was (it's the destination that dropped).
+        var a = Photo("a.jpg");
+        _moves.RenameRefusedWith = 64;
+        _moves.BeforeRenaming = () => File.Delete(a);
+
+        Assert.Equal(MoveOutcome.Failed, _moves.Move(a, _to).Outcome);
     }
 
     [Theory]
@@ -1192,10 +1209,9 @@ public class FileMovesTests : IDisposable
     }
 
     [Theory]
-    [InlineData(@"C:\Photos\NUL\Trips", "NUL", true)] // review round 21, R N-3: the folder above, read alone, is the device
-    [InlineData(@"C:\Photos\nul \Trips", "nul ", true)]
+    [InlineData(@"C:\Photos\NUL\Trips", null, false)] // 0.9.4 item 9: read as the move reads it, a folder below NUL is itself
     [InlineData(@"C:\Photos\nul.\Trips", "nul.", false)] // its one dot read away: the whole path's read finds it
-    [InlineData(@"C:\NUL\a\b", "NUL", true)]
+    [InlineData(@"C:\NUL\a\b", null, false)]
     [InlineData(@"C:\Photos\NUL", "NUL", true)] // the last name, as the whole path's read finds it
     [InlineData(@"C:\Photos\NULL\Trips", null, false)]
     [InlineData(@"C:\Photos\Trips \Rome", null, false)] // read as written before the last (R N-1)

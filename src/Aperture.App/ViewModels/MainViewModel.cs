@@ -71,6 +71,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // Folder-tree nodes the user left expanded ("rootId|relDir"). Null means nothing has ever been
     // saved, which is what makes a fresh install differ from "the user collapsed everything".
     private HashSet<string>? _expandedFolders;
+    private HashSet<string> _subtreeFolders = new(StringComparer.OrdinalIgnoreCase); // Show everything inside (0.9.4 item 10)
     private bool _restoringExpansion;
 
     // Folder navigation: null root = home (all included roots).
@@ -109,7 +110,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // annotation/caption changes; a per-item mtime check refreshes tiles whose underlying file was re-indexed.
     private Dictionary<long, TileVm> _tilePool = [];
     private Dictionary<string, Annotation> _annotations = new(PathSpellings.Comparer); // either spelling of a path (review round 29)
-    private List<string> _availableTags = [];
 
     /// <summary>
     /// The libraries in the nav (every library, the open one marked; switch/new/open/rename/remove/delete), or
@@ -160,10 +160,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         MoveToFolderCommand = new RelayCommand<MoveToChoice>(c => _ = MoveToAsync(c?.Tile, c?.Path ?? ""), _ => !IsMoving && !IsDeleting);
         DeleteCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: false), _ => !IsMoving && !IsDeleting);
         DeletePermanentlyCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: true), _ => !IsMoving && !IsDeleting);
+        DeleteShownFileCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: false, shownOnly: true), _ => !IsMoving && !IsDeleting);
+        DeleteShownFilePermanentlyCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: true, shownOnly: true), _ => !IsMoving && !IsDeleting);
         CopyShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: false));
         CutShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: true));
         OpenContainingFolderCommand = new RelayCommand<TileVm>(OpenContainingFolder);
         OpenFolderLocationCommand = new RelayCommand<FolderNodeVm>(OpenFolderLocation);
+        OpenFolderInExplorerCommand = new RelayCommand<FolderNodeVm>(node => ShowFolder(node, inside: true));
         CyclePreviewCommand = new RelayCommand(CyclePreview);
         ClosePreviewCommand = new RelayCommand(() => PreviewMode = PreviewMode.Off);
         RemovePreviewTagCommand = new RelayCommand<string>(RemovePreviewTag);
@@ -187,6 +190,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         // Null (never saved) leaves RestoreExpansion to fall back to "roots expanded".
         _expandedFolders = _library.Settings.Current.ExpandedFolders is { } saved ? [.. saved] : null;
+        _subtreeFolders = new(_library.Settings.Current.SubtreeFolders ?? [], StringComparer.OrdinalIgnoreCase);
 
         LoadRoots();
         LoadAnnotations();
@@ -260,9 +264,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void LoadAnnotations()
     {
         _annotations = _library.GetAllAnnotations();
-        // Dialog suggestions use the blended popularity-vs-recency order (most relevant first).
-        _availableTags = TagQuickPicks.Order(_library.GetTagUsage());
     }
+
+    // The files the library shows now, the ones a tag's search can find: tags are counted and offered for these only (0.9.4,
+    // Paul's answer A). Kept for the rest, so a file back (restored, its drive plugged in) shows its tags again.
+    private List<string> HeldPaths() => [.. _allRows.Select(r => r.FullPath)];
 
     private Annotation AnnotationFor(LibraryRow row) =>
         _annotations.GetValueOrDefault(row.FullPath) ?? Annotation.Empty;
@@ -281,7 +287,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             .Select(t => { var a = AnnotationFor(t.Row); return new AnnotationTarget(t.FullPath, a.Tags, a.Note); })
             .ToList();
 
-        var vm = new AnnotationDialogVm(header, inputs, _availableTags);
+        // Suggestions in the blended popularity-vs-recency order (most relevant first).
+        var vm = new AnnotationDialogVm(header, inputs, TagQuickPicks.Order(_library.GetTagUsage(HeldPaths())));
         if (!ShowAnnotationDialog(vm))
             return;
 
@@ -906,7 +913,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Called when the search box gains focus: recompute and show the tag quick-picks.</summary>
     public void OpenQuickPicks()
     {
-        var (tags, byUsage) = TagQuickPicks.Select(_library.GetTagUsage(), 12);
+        var (tags, byUsage) = TagQuickPicks.Select(_library.GetTagUsage(HeldPaths()), 12);
         QuickPickTags.Clear();
         foreach (var tag in tags)
             QuickPickTags.Add(tag);
@@ -1146,6 +1153,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Delete permanently… (Shift+right-click): the same files, for good, always asked first.</summary>
     public ICommand DeletePermanentlyCommand { get; }
 
+    /// <summary>Quick view's and the Preview pane's Delete, and Del in quick view (0.9.4 items 1–2): the item shown alone.</summary>
+    public ICommand DeleteShownFileCommand { get; }
+
+    /// <summary>Their Delete permanently… and Shift+Del: the item shown alone, for good, always asked first.</summary>
+    public ICommand DeleteShownFilePermanentlyCommand { get; }
+
     /// <summary>
     /// The user's app-wide preferences (0.9.3: Move to's recent folders, Delete's question). App gives every library's view
     /// the one store it owns; until then (tests) it's in memory.
@@ -1198,6 +1211,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
         catch { }
     };
+
+    /// <summary>A folder's "Open in File Explorer" in the folder list (0.9.4 item 4): the folder itself.</summary>
+    public ICommand OpenFolderInExplorerCommand { get; }
+
+    /// <summary>
+    /// Opens File Explorer on a folder itself. Settable for tests. A drive's root ("D:\") goes unquoted: Windows reads a
+    /// quote after a backslash as part of the name.
+    /// </summary>
+    internal Action<string> OpenInExplorer { get; set; } = path =>
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", path.Contains(' ') ? $"\"{path}\"" : path) { UseShellExecute = true }); }
+        catch { }
+    };
     public ICommand CyclePreviewCommand { get; }
     public ICommand ClosePreviewCommand { get; }
     public ICommand RemovePreviewTagCommand { get; }
@@ -1236,14 +1262,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ShowInExplorer(FileMoves.WithoutPrefix(path)); // the shell refuses a path with \\?\ on it (review round 26, D-2)
     }
 
+    private void OpenFolderLocation(FolderNodeVm? node) => ShowFolder(node, inside: false);
+
     // Whether it's there is read off the UI thread: a folder on a share gone away can take a while to say (test-plan
-    // review nit 4). Gone: nothing, as for a file.
-    private async void OpenFolderLocation(FolderNodeVm? node)
+    // review nit 4). Gone: nothing, as for a file. Inside: the folder itself; else its parent, with it selected.
+    private async void ShowFolder(FolderNodeVm? node, bool inside)
     {
         if (node is null || string.IsNullOrEmpty(node.FullPath))
             return;
         var path = node.FullPath;
-        if (await Task.Run(() => FolderIsThere(path)) && !_closing)
+        if (!await Task.Run(() => FolderIsThere(path)) || _closing)
+            return;
+        if (inside)
+            OpenInExplorer(FileMoves.WithoutPrefix(path));
+        else
             ShowInExplorer(FileMoves.WithoutPrefix(path));
     }
 
@@ -1395,12 +1427,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void ManageTags()
     {
-        var vm = new TagManagerVm(_library);
-        var dialog = new TagManagerDialog { DataContext = vm, Owner = System.Windows.Application.Current.MainWindow };
-        dialog.ShowDialog();
+        var vm = new TagManagerVm(_library, HeldPaths());
+        ShowTagManager(vm);
         if (vm.Changed)
             RefreshAllAnnotationsInPlace();
     }
+
+    /// <summary>The tag manager's dialog. A seam, so tests read what it lists without a window.</summary>
+    internal Action<TagManagerVm> ShowTagManager { get; set; } = vm =>
+        new TagManagerDialog { DataContext = vm, Owner = System.Windows.Application.Current.MainWindow }.ShowDialog();
 
     private void ExportAnnotations()
     {
@@ -1666,6 +1701,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     internal Func<string, string> SpellAsPathCalls { get; set; } = FileMoves.AsPathCallsSpellIt;
 
+    /// <summary>
+    /// Whether a folder is this library's, another's, or none's (<see cref="MoveDestination.Classify"/>), called off the UI
+    /// thread: it reads every library folder's path as Windows does, which reads the disk for a ~ (0.9.4 item 7). A seam.
+    /// </summary>
+    internal Func<string, IReadOnlyList<Root>, IReadOnlyList<OtherLibrary>?, MoveDestination> ClassifyDestination { get; set; } =
+        (folder, roots, others) => MoveDestination.Classify(folder, roots, others);
+
     /// <summary>Asks whether to go on with a move out of what this library indexes. Settable for tests.</summary>
     internal Func<string, bool> ConfirmMove { get; set; } = ConfirmWithDialog;
 
@@ -1733,11 +1775,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         (name.Length > 0 && name[^1] is '.' or ' ' ? " (it ends in a dot or a space)" : "") +
         ", so Aperture can't move files into that folder.";
 
-    private static string Reason(MoveOutcome outcome, bool outOfReach) => outcome switch
+    private static string Reason(MoveOutcome outcome, bool outOfReach, bool retried) => outcome switch
     {
         MoveOutcome.NameTaken => "a file or folder of that name is already there",
         MoveOutcome.AlreadyThere => "already in that folder",
         MoveOutcome.SourceGone => "no longer on disk",
+        MoveOutcome.DestinationGone when retried => "the folder couldn't be reached as they were moved",
         MoveOutcome.DestinationGone when outOfReach => "the folder can't be reached right now (its drive or share may be away)",
         MoveOutcome.DestinationGone => "the folder isn't there any more",
         MoveOutcome.InUse => "in use by another program",
@@ -1751,9 +1794,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>
     /// What a move did, when it left any where they were, or moved any without their tags (M3, M4); null when it moved
     /// them all with their tags. <paramref name="outOfReach"/>: the folder some files found gone is only out of reach
-    /// (review round 6, R N-2).
+    /// (review round 6, R N-2). <paramref name="retried"/>: those still finding it gone were tried once more (0.9.4 item 8).
     /// </summary>
-    internal static string? MoveSummary(IReadOnlyList<FileMove> moves, string folder, bool outOfReach = false)
+    internal static string? MoveSummary(IReadOnlyList<FileMove> moves, string folder, bool outOfReach = false, bool retried = false)
     {
         var notMoved = moves.Where(m => m.Outcome is not (MoveOutcome.Moved or MoveOutcome.MovedTagsBehind)).ToList();
         var tagsBehind = moves.Count(m => m.Outcome == MoveOutcome.MovedTagsBehind);
@@ -1765,7 +1808,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     + "library couldn't be written, so they stay under the old path.";
         if (notMoved.Count > 0)
             text += "\n\nNot moved:\n" + string.Join("\n",
-                notMoved.GroupBy(m => Reason(m.Outcome, outOfReach)).Select(g => $"• {g.Count():n0} — {g.Key}"));
+                notMoved.GroupBy(m => Reason(m.Outcome, outOfReach, retried)).Select(g => $"• {g.Count():n0} — {g.Key}"));
         return text;
     }
 
@@ -1805,6 +1848,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsMoving = true;
         try
         {
+            // Said while the folder is looked for: a share that doesn't answer can take 42 s (0.9.4 item 7).
+            MoveText = $"Looking for “{NameOf(picked)}”…";
             // A recent folder: Windows' read of its name, then its look, off the UI thread (the read reads the disk for a ~
             // in the path: a share away held the window 42 s: 0.9.3 review round 18, R F-1).
             var (oddRecent, presence) = recent is null
@@ -1835,25 +1880,42 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (_closing)
                 return;
             var roots = Roots.Select(r => r.Model).ToList();
-            var at = MoveDestination.Classify(picked, roots, null);
+            var at = await Task.Run(() => ClassifyDestination(picked, roots, null));
+            if (_closing)
+                return;
             if (at.Kind != MoveDestinationKind.ThisLibrary)
             {
-                var others = await Task.Run(() => OtherLibraries()); // a share gone away can take a while (gate 9)
+                // A share gone away can take a while (gate 9).
+                at = await Task.Run(() => ClassifyDestination(picked, roots, OtherLibraries()));
                 if (_closing)
                     return;
-                at = MoveDestination.Classify(picked, roots, others);
+                MoveText = "";
                 if (!ConfirmMove(MoveQuestion(at, targets.Count)!))
                     return;
             }
 
             MoveText = $"Moving {Files(targets.Count)} to “{NameOf(at.FolderPath)}”…";
-            var moves = await _library.MoveFilesAsync(
-                [.. targets.Select(t => new MoveRequest(t.FullPath, t.Item.RootId, t.Item.RelPath))], at.FolderPath, at.RootId);
+            List<MoveRequest> requests = [.. targets.Select(t => new MoveRequest(t.FullPath, t.Item.RootId, t.Item.RelPath))];
+            var moves = await _library.MoveFilesAsync(requests, at.FolderPath, at.RootId);
             // The history first: a move that finishes as the library is switched is remembered too (R2). (At exit the window
             // waits for the library on the UI thread: this never runs then, and the folder isn't remembered.)
             var found = await RememberDestinationAsync(at.FolderPath, moves);
             if (_closing)
                 return;
+            // A share that dropped mid-move and answers again: the files that found the folder gone are moved once more
+            // (0.9.4 item 8). Those that find it gone again are said as such.
+            var retried = found == FolderPresence.There && moves.Any(m => m.Outcome == MoveOutcome.DestinationGone);
+            if (retried)
+            {
+                var again = await _library.MoveFilesAsync(
+                    [.. requests.Where((_, i) => moves[i].Outcome == MoveOutcome.DestinationGone)], at.FolderPath, at.RootId);
+                if (TookAFile(again))
+                    Prefs.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, at.FolderPath, DateTime.UtcNow.Ticks) });
+                var next = 0;
+                moves = [.. moves.Select(m => m.Outcome == MoveOutcome.DestinationGone ? again[next++] : m)];
+                if (_closing)
+                    return;
+            }
 
             RefreshAllAnnotationsInPlace(); // their tags now live under their new paths
             var affected = targets.Select(t => t.Item.RootId).Append(at.RootId ?? -1).Where(id => id >= 0).Distinct().ToList();
@@ -1870,7 +1932,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var outOfReach = found == FolderPresence.OutOfReach;
             if (outOfReach && moves.All(m => m.Outcome == MoveOutcome.DestinationGone))
                 ShowMoveSummary($"Nothing was moved: the folder “{NameOf(at.FolderPath)}” can't be reached right now (its drive or share may be away).");
-            else if (MoveSummary(moves, at.FolderPath, outOfReach) is { } summary)
+            else if (MoveSummary(moves, at.FolderPath, outOfReach, retried) is { } summary)
                 ShowMoveSummary(summary);
         }
         catch (ObjectDisposedException) when (_closing)
@@ -1988,16 +2050,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// Delete and Delete permanently… (0.9.3 item 3): the files the action is for, asked about first (for good: always;
     /// to the Recycle Bin: unless turned off), then deleted off the UI thread (tracked by the library). Every row the
     /// window shows for each file goes with it; the deleted leave the grid at once; what wasn't deleted is said; each
-    /// affected folder that isn't watched or paused is indexed again, as after a move. Tags and notes stay.
+    /// affected folder that isn't watched or paused is indexed again, as after a move. Tags and notes stay with a file
+    /// sent to the Recycle Bin and go with one deleted for good (0.9.4 item 5).
     /// </summary>
-    private async Task DeleteAsync(TileVm? tile, bool permanent)
+    private async Task DeleteAsync(TileVm? tile, bool permanent, bool shownOnly = false)
     {
         if (_closing || IsMoving || IsDeleting)
             return;
         // The move's rule: checked by the delete, not here (round 1, F6). One file under every spelling the window shows it by
         // (in any case, and with the \\?\ a long library folder is kept in: review round 26, R N-1), asked about and counted
-        // once.
-        var targets = ActionTargets(tile, onDisk: false).DistinctBy(t => FileKey(t.FullPath), StringComparer.OrdinalIgnoreCase).ToList();
+        // once. The item shown (quick view, the Preview pane) alone, whatever else is selected.
+        var targets = (shownOnly ? (tile is null ? new List<TileVm>() : [tile]) : ActionTargets(tile, onDisk: false))
+            .DistinctBy(t => FileKey(t.FullPath), StringComparer.OrdinalIgnoreCase).ToList();
         if (targets.Count == 0)
             return;
         if (permanent || AskBeforeDeleting)
@@ -2007,6 +2071,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 return;
             if (!permanent && answer.NeverAsk)
                 AskBeforeDeleting = false;
+        }
+        // A video quick view plays holds its file open: its visit ends before Windows is asked, and begins again if it stays.
+        var letGo = shownOnly && _quickLookOpen && _quickLookTile is { IsVideo: true } shownVideo && ReferenceEquals(shownVideo, tile);
+        if (letGo)
+        {
+            _quickLookVisit++;
+            AnnounceQuickLookVisit(null);
         }
         // Every row the window shows for a file (two folders of the library can hold it): it goes once, they all go.
         var rowsOf = _allRows.ToLookup(r => FileKey(r.FullPath), StringComparer.OrdinalIgnoreCase);
@@ -2027,6 +2098,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 // Out of the grid at once, from the outcomes, then read again as the library has them (a library too busy to
                 // drop their rows, or failing to, leaves them out of its reads until they've gone, or their files are back or
                 // out of reach, and says so: OnDeletedRowsSettled).
+                if (permanent)
+                    LoadAnnotations(); // the library has forgotten their tags: a file that comes back under the name has none
                 SetRows(new LibraryContents([.. _allRows.Where(r => !deleted.Contains(FileKey(r.FullPath)))], _hiddenFolders), null);
                 RequestBuildView();
                 var affected = requests.Where(r => deleted.Contains(FileKey(r.Path))).SelectMany(r => r.Rows).Select(k => k.RootId).Distinct().ToList();
@@ -2041,6 +2114,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                         _ = IndexRootAsync(rootVm.Model, watchAfter: false); // a watched folder follows by its watcher
                 }
             }
+            if (letGo && _quickLookOpen && ReferenceEquals(_quickLookTile, tile) && !deleted.Contains(FileKey(tile!.FullPath)))
+                ShowQuickLookAt(_quickLookIndex); // it stayed: shown again
             if (DeleteSummary(result.Files) is { } summary)
                 ShowDeleteSummary(summary);
         }
@@ -2811,6 +2886,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var wasCurrent = _location.RootId == rootVm.Id;
         _library.RemoveRoot(rootVm.Id);
         OnlineOnlyAnswers.Forget(rootVm.Id); // C8: its kept answer goes with it
+        if (_subtreeFolders.RemoveWhere(k => k.StartsWith($"{rootVm.Id}|", StringComparison.Ordinal)) > 0)
+            _library.Settings.Update(s => s.SubtreeFolders = [.. _subtreeFolders]);
         Roots.Remove(rootVm);
         if (wasCurrent)
             _location = (null, "");
@@ -2944,7 +3021,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         List<LibraryRow> Rows, string Format, SortOption Sort, string Query,
         (long? RootId, string RelDir) Location, bool GroupByDate,
         Dictionary<string, Annotation> Annotations, SectionExpansion Toggles,
-        bool ShowImages, bool ShowVideos, Dictionary<long, TileVm> Pool, int TilesPerRow);
+        bool ShowImages, bool ShowVideos, Dictionary<long, TileVm> Pool, int TilesPerRow, bool Subtree);
 
     // Mode and Groupings: the date grouping chosen, and the section sizes it was chosen from (null without date sections).
     // ShowsNames: a tile has a name line (read off the UI thread, as the tiles are made).
@@ -2965,7 +3042,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _showImages,
         _showVideos,
         _tilePool,
-        TilesPerRow);
+        TilesPerRow,
+        ShowsEverythingInside());
+
+    // The folder shown has Show everything inside on (0.9.4 item 10).
+    private bool ShowsEverythingInside() =>
+        _location.RootId is { } rootId && _subtreeFolders.Contains($"{rootId}|{_location.RelDir}");
 
     /// <summary>Pure: builds tiles + fresh sections from the snapshot. Touches no shared/UI state, so it is thread-safe.</summary>
     private ViewBuild ComputeView(BuildInputs input)
@@ -2982,7 +3064,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         else
         {
-            media = ComputeMediaFor(input.Rows, input.Location);
+            media = ComputeMediaFor(input.Rows, input.Location, input.Subtree);
         }
 
         // Top-bar "Show: Pictures / Videos" filter.
@@ -2991,6 +3073,22 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         // Only date sorts get collapsible date sections; other sorts flatten to a global list.
         var useSections = input.GroupByDate && input.Sort.Grouped && media.Count > 0;
+        var camerasMixed = FileNameStamp.CameraPrefixesMixed(media.Select(r => r.Item.FileName));
+        var plain = new TileLook(camerasMixed);
+        Func<LibraryRow, TileLook> look = _ => plain;
+        if (input.Subtree && input.Query.Length == 0)
+        {
+            // Each caption names its file's own folder, told apart within the library (Paul's answer C4).
+            var labels = FolderCaptions.Of(input.Rows.Select(r => (FolderOf(r), NamedFolderOf(r))));
+            var looks = new Dictionary<string, TileLook>(StringComparer.OrdinalIgnoreCase);
+            look = r =>
+            {
+                var folder = FolderOf(r);
+                if (!looks.TryGetValue(folder, out var l))
+                    looks[folder] = l = new TileLook(camerasMixed, labels.GetValueOrDefault(folder), FileMoves.WithoutPrefix(folder));
+                return l;
+            };
+        }
         var sections = new Dictionary<long, SectionVm>();
         List<TileVm> tiles;
         BucketMode? mode = null;
@@ -2999,12 +3097,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             groupings = DateGroupings.Of(media.Select(r => r.Item.BestDate).ToList());
             mode = groupings.ChooseMode(input.TilesPerRow);
-            tiles = BuildSectionedPure(media, input.Format, input.Sort.Levels, Ann, input.Toggles.For(mode.Value), sections, input.Pool, mode.Value);
+            tiles = BuildSectionedPure(media, input.Format, input.Sort.Levels, Ann, look, input.Toggles.For(mode.Value), sections, input.Pool, mode.Value);
         }
         else
         {
             LibrarySorter.Sort(media, input.Sort.Levels);
-            tiles = media.Select(r => GetOrReuseTile(input.Pool, r, input.Format, Ann(r))).ToList();
+            tiles = media.Select(r => GetOrReuseTile(input.Pool, r, input.Format, Ann(r), look(r))).ToList();
         }
 
         return new ViewBuild(tiles, [.. tiles.Cast<IGridItem>()], useSections, sections, mode, groupings,
@@ -3013,7 +3111,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Identifies the current view (folder or search) for per-location scroll memory.</summary>
     public string LocationKey =>
-        _searchText.Trim().Length > 0 ? "search" : $"{_location.RootId}|{_location.RelDir}";
+        _searchText.Trim().Length > 0 ? "search"
+        : $"{_location.RootId}|{_location.RelDir}" + (ShowsEverythingInside() ? "|everything" : "");
+
+    private static string FolderOf(LibraryRow row) => Path.GetDirectoryName(row.FullPath) ?? "";
+
+    // A file's folder as the library names it: its top-level folder's name, then the folders below.
+    private static string NamedFolderOf(LibraryRow row) =>
+        GetDir(row.Item.RelPath) is { Length: > 0 } dir ? $"{row.RootAlias}\\{dir}" : row.RootAlias;
 
     /// <summary>Raised just before the grid's items change (so the view can save its scroll position).</summary>
     public event Action? ViewApplying;
@@ -3068,6 +3173,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ItemsView));
         UpdateStatus();
         UpdateWindowTitle();
+        KeepQuickLookOn(build.MediaTiles);
 
         ViewApplied?.Invoke();
 
@@ -3077,8 +3183,32 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RequestBuildView();
     }
 
-    /// <summary>Media files directly inside the given folder (non-recursive).</summary>
-    private static List<LibraryRow> ComputeMediaFor(List<LibraryRow> rows, (long? RootId, string RelDir) loc)
+    // Quick view keeps showing its item across a rebuild, wherever it now is. One that's gone (deleted) gives way to the item
+    // after it, or the one before at the end; with none left, quick view closes (0.9.4 item 3).
+    private void KeepQuickLookOn(List<TileVm> tiles)
+    {
+        if (!_quickLookOpen || _quickLookTile is not { } shown)
+            return;
+        var at = tiles.FindIndex(t => t.ItemId == shown.ItemId);
+        if (at < 0)
+        {
+            if (tiles.Count == 0)
+                CloseQuickLook();
+            else
+                ShowQuickLookAt(Math.Clamp(_quickLookIndex, 0, tiles.Count - 1));
+            return;
+        }
+        _quickLookIndex = at;
+        if (!ReferenceEquals(tiles[at], shown))
+        {
+            _quickLookTile = tiles[at];
+            SelectedItem = tiles[at];
+        }
+        QuickLookCaption = $"{tiles[at].FileName}   ·   {at + 1} / {tiles.Count:n0}";
+    }
+
+    /// <summary>Media files directly inside the given folder; with <paramref name="everythingInside"/>, at every level below it too.</summary>
+    private static List<LibraryRow> ComputeMediaFor(List<LibraryRow> rows, (long? RootId, string RelDir) loc, bool everythingInside)
     {
         // "Everything" (no root) shows the whole union; a folder shows its direct media
         // (subfolders live in the tree, so they aren't duplicated as tiles here).
@@ -3088,10 +3218,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var media = new List<LibraryRow>();
         foreach (var r in rows)
             if (r.Item.RootId == loc.RootId.Value
-                && string.Equals(GetDir(r.Item.RelPath), loc.RelDir, StringComparison.OrdinalIgnoreCase))
+                && (everythingInside ? IsAtOrBelow(GetDir(r.Item.RelPath), loc.RelDir)
+                    : string.Equals(GetDir(r.Item.RelPath), loc.RelDir, StringComparison.OrdinalIgnoreCase)))
                 media.Add(r);
         return media;
     }
+
+    // A folder (a path inside its root) is the folder given, or inside it: "Trips\2024" is inside "Trips"; "Trips 2" isn't.
+    private static bool IsAtOrBelow(string dir, string folder) =>
+        folder.Length == 0
+        || (dir.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && (dir.Length == folder.Length || dir[folder.Length] == '\\'));
 
     // --- Folder tree --------------------------------------------------------
 
@@ -3106,7 +3242,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var subs = Index.Subfolders(rootVm.Id, "");
             FolderTree.Add(new FolderNodeVm(
                 rootVm.Id, "", rootVm.Alias, isRoot: true, hasChildren: subs.Count > 0,
-                rootVm, TreeCount(rootVm), LoadChildNodes, OnNodeExpandedChanged)
+                rootVm, TreeCount(rootVm), LoadChildNodes, OnNodeExpandedChanged,
+                showsEverythingInside: _subtreeFolders.Contains($"{rootVm.Id}|"),
+                onShowsEverythingInsideChanged: OnShowsEverythingInsideChanged)
             {
                 FullPath = rootVm.Path,
                 Disambiguator = labels[i],
@@ -3176,11 +3314,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         return Index.Subfolders(rootId, relDir)
             .Select(s => new FolderNodeVm(
                 rootId, s.RelDir, s.Name, isRoot: false, s.HasChildren, null, s.Count,
-                LoadChildNodes, OnNodeExpandedChanged, s.IsShown, OnFolderShownChanged)
+                LoadChildNodes, OnNodeExpandedChanged, s.IsShown, OnFolderShownChanged,
+                _subtreeFolders.Contains($"{rootId}|{s.RelDir}"), OnShowsEverythingInsideChanged)
             {
                 FullPath = rootPath.Length == 0 ? "" : Path.Combine(rootPath, s.RelDir),
             })
             .ToList();
+    }
+
+    // A folder's Show everything inside (0.9.4 item 10): kept with the library; the grid built again if it's the folder shown.
+    private void OnShowsEverythingInsideChanged(FolderNodeVm node, bool on)
+    {
+        if (on)
+            _subtreeFolders.Add(node.Key);
+        else
+            _subtreeFolders.Remove(node.Key);
+        _library.Settings.Update(s => s.SubtreeFolders = [.. _subtreeFolders]);
+        if (_location.RootId == node.RootId && string.Equals(_location.RelDir, node.RelDir, StringComparison.OrdinalIgnoreCase))
+            RequestBuildView();
     }
 
     /// <summary>
@@ -3281,10 +3432,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// blank; the mtime guard means a re-indexed (edited) file still gets a fresh tile. Safe off-thread:
     /// only reads the captured pool snapshot and constructs new tiles (which decode lazily on the UI thread).
     /// </summary>
-    private TileVm GetOrReuseTile(IReadOnlyDictionary<long, TileVm> pool, LibraryRow r, string format, Annotation ann)
-        => pool.TryGetValue(r.Item.Id, out var existing) && existing.Row.Item.MTimeUtc == r.Item.MTimeUtc
+    private TileVm GetOrReuseTile(IReadOnlyDictionary<long, TileVm> pool, LibraryRow r, string format, Annotation ann, TileLook look)
+        => pool.TryGetValue(r.Item.Id, out var existing) && existing.Row.Item.MTimeUtc == r.Item.MTimeUtc && existing.Look == look
             ? existing
-            : new TileVm(r, Thumbnails, format, ann);
+            : new TileVm(r, Thumbnails, format, ann, look);
 
     /// <summary>
     /// Pure sectioned build, grouped by <paramref name="mode"/>: creates fresh <see cref="SectionVm"/>s (safe to build off
@@ -3293,7 +3444,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private List<TileVm> BuildSectionedPure(
         List<LibraryRow> rows, string format, IReadOnlyList<Aperture.Core.Settings.SortLevel> levels,
-        Func<LibraryRow, Annotation> ann, IReadOnlyDictionary<long, bool> toggles,
+        Func<LibraryRow, Annotation> ann, Func<LibraryRow, TileLook> look, IReadOnlyDictionary<long, bool> toggles,
         Dictionary<long, SectionVm> sections, Dictionary<long, TileVm> pool, BucketMode mode)
     {
         var bucketByItem = new Dictionary<long, DateBucket>(rows.Count);
@@ -3320,7 +3471,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             // Record membership; tile.Section is assigned on the UI thread in ApplyView so a
             // tile shared with a concurrent build is never written off-thread (see _tilePool).
-            var tile = GetOrReuseTile(pool, r, format, ann(r));
+            var tile = GetOrReuseTile(pool, r, format, ann(r), look(r));
             section.Members.Add(tile);
             tiles.Add(tile);
         }

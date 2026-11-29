@@ -47,11 +47,7 @@ public class RealPlayerTests
             else
                 File.WriteAllText(copy, file);
             var host = new Border();
-            var window = new Window
-            {
-                Width = 400, Height = 300, Content = host, WindowStartupLocation = WindowStartupLocation.Manual,
-                Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
-            };
+            var window = OnScreen.OffScreen(new Window { Width = 400, Height = 300, Content = host });
             window.Show();
             var player = new MediaElementPlayer(host) { IsMuted = true };
             try

@@ -15,6 +15,8 @@ public sealed class FolderNodeVm : ObservableObject
     private readonly Func<long, string, List<FolderNodeVm>>? _loadChildren;
     private readonly Action<FolderNodeVm, bool>? _onExpandedChanged;
     private readonly Action<FolderNodeVm, bool>? _onShownChanged;
+    private readonly Action<FolderNodeVm, bool>? _onShowsEverythingInsideChanged;
+    private bool _showsEverythingInside;
     private bool _loaded;
     private bool _isExpanded;
     private bool _isSelected;
@@ -27,10 +29,13 @@ public sealed class FolderNodeVm : ObservableObject
         long rootId, string relDir, string name, bool isRoot, bool hasChildren,
         RootVm? root, int count, Func<long, string, List<FolderNodeVm>> loadChildren,
         Action<FolderNodeVm, bool>? onExpandedChanged = null,
-        bool isShown = true, Action<FolderNodeVm, bool>? onShownChanged = null)
+        bool isShown = true, Action<FolderNodeVm, bool>? onShownChanged = null,
+        bool showsEverythingInside = false, Action<FolderNodeVm, bool>? onShowsEverythingInsideChanged = null)
     {
         _onExpandedChanged = onExpandedChanged;
         _onShownChanged = onShownChanged;
+        _showsEverythingInside = showsEverythingInside;
+        _onShowsEverythingInsideChanged = onShowsEverythingInsideChanged;
         RootId = rootId;
         RelDir = relDir;
         Name = name;
@@ -93,6 +98,20 @@ public sealed class FolderNodeVm : ObservableObject
         {
             if (SetProperty(ref _isShown, value))
                 _onShownChanged?.Invoke(this, value);
+        }
+    }
+
+    /// <summary>
+    /// Its menu's Show everything inside (0.9.4 item 10): the grid shows the files in it and in every folder below it. A
+    /// change is reported once, to the callback the tree gave this node.
+    /// </summary>
+    public bool ShowsEverythingInside
+    {
+        get => _showsEverythingInside;
+        set
+        {
+            if (SetProperty(ref _showsEverythingInside, value))
+                _onShowsEverythingInsideChanged?.Invoke(this, value);
         }
     }
 

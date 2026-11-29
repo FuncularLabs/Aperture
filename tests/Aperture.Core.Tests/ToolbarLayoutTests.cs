@@ -68,12 +68,7 @@ public class ToolbarLayoutTests
             if (tags is not null)
                 library.SaveAnnotation(photos.Combine("a.jpg"), tags, "");
             var vm = new MainViewModel(library, new ThumbnailService(library));
-            var window = new MainWindow
-            {
-                Width = width, Height = 700, DataContext = vm,
-                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
-                ShowActivated = false, ShowInTaskbar = false,
-            };
+            var window = OnScreen.OffScreen(new MainWindow { Width = width, Height = 700, DataContext = vm });
             try
             {
                 window.Show();
@@ -441,8 +436,14 @@ public class ToolbarLayoutTests
     [WideScreenTheory(1600)]
     [InlineData(1600, 280, 280)] // room to spare: its most
     [InlineData(1400, 161, 279)] // what's left beside the full box
-    [InlineData(1000, 160, 160)] // a tight bar: exactly its allowance
-    public void ALongStatus_TakesWhatsLeft_UpToItsMost(double width, double least, double most)
+    public void ALongStatus_TakesWhatsLeft_UpToItsMost(double width, double least, double most) =>
+        LongStatusWidth(width, least, most);
+
+    [Fact]
+    public void ALongStatusOnATightBar_TakesExactlyItsAllowance() =>
+        LongStatusWidth(1000, 160, 160); // fits CI's narrow screen, which skips the wide rows
+
+    private static void LongStatusWidth(double width, double least, double most)
     {
         // T2 (review round 4, R F-2 / D nit 3c): the status takes what's left on the line beside the box, up to 280; on a
         // tight bar, its allowance.

@@ -323,7 +323,7 @@ public class DeleteFilesTests
             Assert.False(File.Exists(f.PathOf("a.jpg")));
             Assert.Equal("Deleted 1 of 2 files.\n\nNot deleted:\n• 1 — in use by another program", Assert.Single(f.Summaries));
             Assert.True(Sta.PumpUntil(() => !f.Vm.IsLoadingView && !f.Tiles.Any(t => t.FileName == "a.jpg"), Wait), "the deleted file's tile stayed");
-            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500)); // the re-read, and the folder's run
+            f.ReadAgain();
             Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
             Assert.Contains(f.Tiles, t => t.FileName == "b.jpg");
         });
@@ -494,11 +494,14 @@ public class DeleteFilesTests
             {
                 f.Delete("t.jpg");
                 f.ReadAgain();
-                var again = f.Vm.FolderTree.Single();
-                again.IsExpanded = true;
 
                 Assert.True(DbRows.Has(f.Library, "t.jpg"));
-                Assert.DoesNotContain(again.Children, c => c.Name == "Trips");
+                Assert.True(Sta.PumpUntil(() =>
+                {
+                    var again = f.Vm.FolderTree.Single();
+                    again.IsExpanded = true;
+                    return again.Children.All(c => c.Name != "Trips");
+                }, Wait), "the tree still has the folder");
             }
         });
     }
@@ -654,7 +657,7 @@ public class DeleteFilesTests
 
                 Assert.False(File.Exists(f.PathOf("a.jpg")));
                 Assert.True(Sta.PumpUntil(() => !f.Tiles.Any(t => t.FileName == "a.jpg"), Wait));
-                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(500)); // any re-read the delete asked for has landed
+                f.ReadAgain();
                 Assert.DoesNotContain(f.Tiles, t => t.FileName == "a.jpg");
                 Assert.Empty(f.Summaries);
             }

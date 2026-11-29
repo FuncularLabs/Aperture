@@ -90,6 +90,22 @@
             </DrawingImage.Drawing>
         </DrawingImage>
 
+        <!-- 0.9.4 item 10, Paul's answer C1 (option D, Depth): a folder showing everything inside, folders stacked behind it. -->
+        <DrawingImage x:Key="DepthFolderIcon">
+            <DrawingImage.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="Transparent" Geometry="M0,0 L16,0 L16,16 L0,16 Z" />
+                    <GeometryDrawing Brush="#593FC2B6" Geometry="M4.6,1.8 L7.6,1.8 L8.8,3.1 L15,3.1 L15,8 L4.6,8 Z" />
+                    <GeometryDrawing Brush="#993FC2B6" Geometry="M3.3,3.6 L6.6,3.6 L7.9,5 L14.3,5 L14.3,10 L3.3,10 Z">
+                        <GeometryDrawing.Pen><Pen Brush="#22252C" Thickness="0.6" /></GeometryDrawing.Pen>
+                    </GeometryDrawing>
+                    <GeometryDrawing Brush="#3FC2B6" Geometry="M1.4,5.8 L5.4,5.8 L6.9,7.4 L13.4,7.4 L13.4,13.6 L1.4,13.6 Z">
+                        <GeometryDrawing.Pen><Pen Brush="#22252C" Thickness="0.6" /></GeometryDrawing.Pen>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+
         <!-- The tile right-click menu, reused by the preview pane and the quick-look overlay.
              x:Shared="False" so the same menu can attach to more than one element. Targets the
              previewed/quick-looked item (PreviewTile == the selected tile). -->
@@ -146,6 +162,16 @@
                       CommandParameter="{Binding Data.PreviewTile, Source={StaticResource Vm}}">
                 <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE8C6;" /></MenuItem.Icon>
             </MenuItem>
+            <!-- 0.9.4 item 2: the item shown; Delete permanently… on a right-click with Shift held (PreparePreviewMenu). -->
+            <Separator />
+            <MenuItem Header="Delete"
+                      Command="{Binding Data.DeleteShownFileCommand, Source={StaticResource Vm}}"
+                      CommandParameter="{Binding Data.PreviewTile, Source={StaticResource Vm}}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE74D;" /></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="Delete permanently…" Tag="DeletePermanently" Visibility="Collapsed"
+                      Command="{Binding Data.DeleteShownFilePermanentlyCommand, Source={StaticResource Vm}}"
+                      CommandParameter="{Binding Data.PreviewTile, Source={StaticResource Vm}}" />
         </ContextMenu>
         <SolidColorBrush x:Key="Panel" Color="#FFFFFF" />
         <SolidColorBrush x:Key="Line" Color="#E2E5EA" />
@@ -965,9 +991,26 @@
                                               Margin="0,0,6,0" ToolTip="Show this folder"
                                               Focusable="False" IsTabStop="False"
                                               Visibility="{Binding IsRoot, Converter={StaticResource InverseBoolToVis}}" />
-                                    <Path Data="M2,5 L6,5 L7.6,6.8 L14,6.8 L14,13 L2,13 Z" Fill="#3FC2B6"
-                                          Stretch="Uniform" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center"
-                                          Visibility="{Binding IsRoot, Converter={StaticResource InverseBoolToVis}}" />
+                                    <Path x:Name="FolderIcon" Data="M2,5 L6,5 L7.6,6.8 L14,6.8 L14,13 L2,13 Z" Fill="#3FC2B6"
+                                          Stretch="Uniform" Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsRoot}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding ShowsEverythingInside}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                    <!-- 0.9.4 item 10: Show everything inside is on (a top-level folder's beside its box). -->
+                                    <Image x:Name="DepthIcon" Source="{StaticResource DepthFolderIcon}" Width="15" Height="15"
+                                           Margin="0,0,6,0" VerticalAlignment="Center" ToolTip="Showing everything inside"
+                                           Visibility="{Binding ShowsEverythingInside, Converter={StaticResource BoolToVis}}" />
                                     <TextBlock Text="{Binding Name}" VerticalAlignment="Center"
                                                TextTrimming="CharacterEllipsis" MouseLeftButtonDown="OnAliasClick">
                                         <TextBlock.Style>
@@ -1015,6 +1058,15 @@
                                             <MenuItem Header="Open containing folder"
                                                       Command="{Binding Data.OpenFolderLocationCommand, Source={StaticResource Vm}}"
                                                       CommandParameter="{Binding}" />
+                                            <MenuItem Header="Open in File Explorer"
+                                                      Command="{Binding Data.OpenFolderInExplorerCommand, Source={StaticResource Vm}}"
+                                                      CommandParameter="{Binding}">
+                                                <MenuItem.Icon><Image Source="{StaticResource OpenFolderIcon}" Width="16" Height="16" /></MenuItem.Icon>
+                                            </MenuItem>
+                                            <Separator />
+                                            <!-- 0.9.4 item 10: the files in every folder below it too, kept per folder. -->
+                                            <MenuItem Header="Show everything inside" IsCheckable="True"
+                                                      IsChecked="{Binding ShowsEverythingInside, Mode=TwoWay}" />
                                             <Separator Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}" />
                                             <MenuItem Header="Pause indexing"
                                                       Visibility="{Binding Root.IsIndexing, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
@@ -1232,6 +1284,14 @@
                                             <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
                                         </Border.Background>
                                     </Border>
+                                    <!-- 0.9.4 item D: a file whose picture can't be made says so. -->
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="6"
+                                                Visibility="{Binding IsUnreadable, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="26"
+                                                   Foreground="{StaticResource CanvasMuted}" HorizontalAlignment="Center" />
+                                        <TextBlock Text="Can't read this file" FontSize="11" Foreground="{StaticResource CanvasMuted}"
+                                                   TextAlignment="Center" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                    </StackPanel>
                                     <!-- Video play badge — centered, prominent -->
                                     <Border HorizontalAlignment="Center" VerticalAlignment="Center"
                                             Background="#73000000" CornerRadius="24" Width="48" Height="48"
@@ -1281,7 +1341,9 @@
                                        Height="15" Margin="2,4,2,0"
                                        MaxWidth="{Binding (mvvm:TileLayout.Size), RelativeSource={RelativeSource Self}}"
                                        Visibility="{Binding (mvvm:TileLayout.ShowsName), RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVis}}" />
+                            <!-- 0.9.4 item 10: while it names the file's own folder, hovering it shows that folder's path. -->
                             <TextBlock Text="{Binding Caption}" Foreground="{StaticResource CanvasMuted}"
+                                       ToolTip="{Binding CaptionToolTip}"
                                        FontSize="11" TextAlignment="Center" TextTrimming="CharacterEllipsis"
                                        Margin="2,4,2,0"
                                        MaxWidth="{Binding (mvvm:TileLayout.Size), RelativeSource={RelativeSource Self}}" />
@@ -1378,7 +1440,7 @@
                                         ToolTip="Zoom in" />
                             </StackPanel>
                             <Border x:Name="PreviewImageHost"
-                                    ContextMenu="{StaticResource PreviewContextMenu}"
+                                    ContextMenu="{StaticResource PreviewContextMenu}" ContextMenuOpening="OnPreviewMenuOpening"
                                     Height="{Binding PreviewMode, Converter={StaticResource PreviewMode}, ConverterParameter=imgHeight}"
                                     CornerRadius="6" ClipToBounds="True" Background="#14141C">
                                 <Grid>
@@ -1485,7 +1547,7 @@
                  move it from there (MainWindow's ApplyQuickLookZoom); a zoomed image is dragged, and clipped here. -->
             <Border x:Name="QuickLookImageArea" Margin="72,60,72,72" Background="Transparent" Cursor="Hand"
                     ClipToBounds="True"
-                    ContextMenu="{StaticResource PreviewContextMenu}"
+                    ContextMenu="{StaticResource PreviewContextMenu}" ContextMenuOpening="OnPreviewMenuOpening"
                     MouseLeftButtonDown="OnQuickLookImageClick" MouseMove="OnQuickLookImageMove"
                     MouseLeftButtonUp="OnQuickLookImageUp" LostMouseCapture="OnQuickLookImageLostCapture"
                     SizeChanged="OnQuickLookAreaSizeChanged">

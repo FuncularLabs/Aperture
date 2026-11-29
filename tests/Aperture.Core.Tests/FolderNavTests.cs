@@ -22,6 +22,7 @@ public class FolderNavTests
         public LibraryService Library { get; }
         public MainViewModel Vm { get; }
         public List<string> Shown { get; } = [];
+        public List<string> Opened { get; } = [];
 
         public Fixture()
         {
@@ -34,7 +35,7 @@ public class FolderNavTests
             Library = new LibraryService(Data.Path);
             foreach (var (path, alias) in new[] { (Disk.Combine("A", "Pictures"), "Pictures"), (Disk.Combine("Dropbox", "Pictures"), "Pictures"), (Disk.Combine("C", "Camera"), "Camera") })
                 Library.IndexRoot(Library.AddRoot(path, alias));
-            Vm = new MainViewModel(Library, new ThumbnailService(Library)) { ShowInExplorer = Shown.Add };
+            Vm = new MainViewModel(Library, new ThumbnailService(Library)) { ShowInExplorer = Shown.Add, OpenInExplorer = Opened.Add };
             Assert.True(Sta.PumpUntil(() => Vm.LoadedItemCount is not null && !Vm.IsLoadingView && Vm.FolderTree.Count == 3, Wait));
         }
 
@@ -208,6 +209,56 @@ public class FolderNavTests
             Assert.True(Sta.PumpUntil(() => f.Shown.Count == 2, Wait));
 
             Assert.Equal([f.Disk.Combine("A", "Pictures"), f.Disk.Combine("A", "Pictures", "Trips")], f.Shown);
+        });
+    }
+
+    [Fact]
+    public void OpenInFileExplorer_OpensTheFolderItself_TopLevelOrNot()
+    {
+        // 0.9.4 item 4: the folder itself, not its parent with it selected.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            top.IsExpanded = true;
+
+            f.Vm.OpenFolderInExplorerCommand.Execute(top);
+            Assert.True(Sta.PumpUntil(() => f.Opened.Count == 1, Wait));
+            f.Vm.OpenFolderInExplorerCommand.Execute(top.Children.Single());
+            Assert.True(Sta.PumpUntil(() => f.Opened.Count == 2, Wait));
+
+            Assert.Equal([f.Disk.Combine("A", "Pictures"), f.Disk.Combine("A", "Pictures", "Trips")], f.Opened);
+            Assert.Empty(f.Shown);
+        });
+    }
+
+    [Fact]
+    public void OpenInFileExplorer_AFolderGone_OpensNothing_AndItsLookIsOffTheUiThread()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var top = f.Top(f.Disk.Combine("A", "Pictures"));
+            top.IsExpanded = true;
+            var trips = top.Children.Single();
+            Directory.Delete(trips.FullPath, recursive: true);
+            var ui = Environment.CurrentManagedThreadId;
+            var onUi = 0;
+            f.Vm.FolderIsThere = path =>
+            {
+                if (Environment.CurrentManagedThreadId == ui)
+                    Interlocked.Increment(ref onUi);
+                return Directory.Exists(path);
+            };
+
+            f.Vm.OpenFolderInExplorerCommand.Execute(trips);
+            f.Vm.OpenFolderInExplorerCommand.Execute(null);
+            f.Vm.OpenFolderInExplorerCommand.Execute(top); // there: opened, after the two that weren't
+            Assert.True(Sta.PumpUntil(() => f.Opened.Count > 0, Wait));
+            Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));
+
+            Assert.Equal([top.FullPath], f.Opened);
+            Assert.Equal(0, Volatile.Read(ref onUi));
         });
     }
 

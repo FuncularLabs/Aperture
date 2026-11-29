@@ -547,7 +547,8 @@ public class MoveFilesTests
 
             Assert.True(f.Vm.IsMoving);
             Assert.False(f.Vm.MoveToCommand.CanExecute(f.Tile("c.jpg")));
-            Assert.Equal("Moving 2 files to “Trips”…", f.Vm.MoveText);
+            // Which library the folder is, worked out off the UI thread first (0.9.4 item 7), then the move.
+            Assert.True(Sta.PumpUntil(() => f.Vm.MoveText == "Moving 2 files to “Trips”…", Wait), $"said “{f.Vm.MoveText}”");
             release.Set();
             Assert.True(Sta.PumpUntil(() => !f.Vm.IsMoving, Wait));
             Assert.Equal("", f.Vm.MoveText);

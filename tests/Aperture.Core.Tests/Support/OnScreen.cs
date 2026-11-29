@@ -6,16 +6,10 @@ using System.Windows.Threading;
 namespace Aperture.Core.Tests.Support;
 
 /// <summary>
-/// The suite's rule for what its tests show (windows, dialogs, popups): nothing on a monitor, so nothing flashes up over
-/// the user's work or takes a click meant for it; and nothing activated, so nothing takes the keyboard from what the user
-/// is typing in. <see cref="Sta.Run(Action)"/> watches every STA test with <see cref="Watch"/> and fails one seen to break
-/// either (review round 46: the tag picks' popup, which WPF keeps on the screen whatever its window's place, flashed up
-/// topmost on this PC's left monitor 3–4 times a run, R F-1 / D F-1; and the toolbar tests' window, activated, held the
-/// keyboard for up to 51 s, D F-1: Keyboard.ClearFocus activated it, the watch's first run). Activated is the thread's own
-/// active window, set whether or not Windows then lets it take the keyboard (that depends on how long the user has been
-/// idle). Seen means while the test's dispatcher runs (every 10 ms) and as the test ends: a window shown and closed again,
-/// or activated and let go, with no pumping between, isn't seen (review round 47, R R-1). Every test that shows a window
-/// pumps while it's up.
+/// The suite's rule for what its tests show (windows, dialogs, popups): nothing on a monitor, nothing activated, and
+/// nothing Windows could activate (a shown window lacking <c>WS_EX_NOACTIVATE</c>: closing the user's own window would hand
+/// it the keyboard). <see cref="Sta.Run(Action)"/> watches every STA test with <see cref="Watch"/>; it sees only while the
+/// test's dispatcher runs and as the test ends, so every test that shows a window pumps while it's up.
 /// </summary>
 public static class OnScreen
 {
@@ -33,8 +27,31 @@ public static class OnScreen
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
 
     private const uint MonitorDefaultToNull = 0;
+    private const int ExStyle = -20;               // GWL_EXSTYLE
+    private const long NoActivate = 0x08000000;    // WS_EX_NOACTIVATE
+
+    /// <summary>
+    /// The one way a test shows a window: off every monitor, shown without activating it, and never activatable
+    /// (<c>WS_EX_NOACTIVATE</c>). Returns the window.
+    /// </summary>
+    public static T OffScreen<T>(T window) where T : Window
+    {
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = -20000;
+        window.Top = -20000;
+        window.ShowActivated = false;
+        window.ShowInTaskbar = false;
+        var hwnd = new WindowInteropHelper(window).EnsureHandle();
+        SetWindowLongPtr(hwnd, ExStyle, (IntPtr)((long)GetWindowLongPtr(hwnd, ExStyle) | NoActivate));
+        return window;
+    }
+
+    /// <summary>Whether Windows may activate the window (it lacks <c>WS_EX_NOACTIVATE</c>).</summary>
+    public static bool Activatable(IntPtr hwnd) => ((long)GetWindowLongPtr(hwnd, ExStyle) & NoActivate) == 0;
 
     /// <summary>Whether any of the rectangle (screen pixels) is on a monitor.</summary>
     public static bool OnAMonitor(Rect rect) => MonitorFromRect(ref rect, MonitorDefaultToNull) != IntPtr.Zero;
@@ -76,7 +93,7 @@ public static class OnScreen
                 Dispatcher.CurrentDispatcher);
         }
 
-        /// <summary>Stops watching (looking once more first); says the first window seen on a monitor or activated, or null.</summary>
+        /// <summary>Stops watching (looking once more first); says the first window seen breaking the rule, or null.</summary>
         public string? Stop()
         {
             Look();
@@ -93,10 +110,18 @@ public static class OnScreen
             foreach (var source in sources)
             {
                 var hwnd = source.Handle;
-                if (hwnd == IntPtr.Zero || !_shown(hwnd))
+                if (hwnd == IntPtr.Zero)
                     continue;
-                _seen = $"showed {NameOf(source)} at {RectOf(hwnd)}, on a monitor";
-                return;
+                if (_shown(hwnd))
+                {
+                    _seen = $"showed {NameOf(source)} at {RectOf(hwnd)}, on a monitor";
+                    return;
+                }
+                if (IsWindowVisible(hwnd) && Activatable(hwnd))
+                {
+                    _seen = $"showed {NameOf(source)}, which Windows can activate (show it through OnScreen.OffScreen)";
+                    return;
+                }
             }
             if (_active() is var active && active != IntPtr.Zero)
                 _seen = $"activated {NameOf(sources.FirstOrDefault(s => s.Handle == active))}";

@@ -51,12 +51,7 @@ public class BusyLineTests
                 DeleteOwner = () => IntPtr.Zero,
                 ShowMoveSummary = _ => { },
             };
-            var window = new MainWindow
-            {
-                Width = 1200, Height = 700, DataContext = vm,
-                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
-                ShowActivated = false, ShowInTaskbar = false,
-            };
+            var window = OnScreen.OffScreen(new MainWindow { Width = 1200, Height = 700, DataContext = vm });
             try
             {
                 window.Show();

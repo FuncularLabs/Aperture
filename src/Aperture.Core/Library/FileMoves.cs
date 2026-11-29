@@ -287,39 +287,10 @@ public sealed class FileMoves(ApertureDatabase database)
     }
 
     /// <summary>
-    /// As <see cref="NameReadAsAnother"/>, for a folder Move to is given, with each folder above it read alone too (0.9.3
-    /// review round 21, R N-3): Windows reads a device's name (NUL) as the device only as a drive path's last name, so a
-    /// path through one reads as itself; but the folder above it, read alone (as the look at a folder that isn't there reads
-    /// it), is the device, and the look said "can't be reached" for good. Each name before the last is read alone at the
-    /// drive's root: one short read a name, not one of every folder's whole path (a ~ in it reads the disk: round 18). A
-    /// share's names Windows never reads as a device.
+    /// As <see cref="NameReadAsAnother"/>, for a folder Move to is given: its whole path, as the move reads it (0.9.4 item 9).
+    /// A folder below one named as a device (…\NUL\Trips) is read as itself, and moved into; one named so itself is refused.
     /// </summary>
-    public static string? FolderNameReadAsAnother(string folder)
-    {
-        if (NameReadAsAnother(folder) is { } name)
-            return name;
-        var root = Path.GetPathRoot(folder);
-        if (root is not { Length: 3 } || root[1] != ':')
-            return null; // not a drive's path
-        var names = NamesOf(folder[3..]);
-        for (var i = 0; i < names.Length - 1; i++)
-            if (!IsReadOnItsDrive(root, names[i]))
-                return names[i];
-        return null;
-    }
-
-    // Whether a name, read alone at a drive's root (C:\NUL), is read on that drive, not as a device (\\.\NUL).
-    private static bool IsReadOnItsDrive(string root, string name)
-    {
-        try
-        {
-            return Path.GetFullPath(root + name).StartsWith(root[..2], StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception)
-        {
-            return true; // not a name Windows takes at all: said where it's used, as the whole path's is
-        }
-    }
+    public static string? FolderNameReadAsAnother(string folder) => NameReadAsAnother(folder);
 
     /// <summary>
     /// A path as the shell gives it (the folder picker, Windows' delete), spelt as Windows' path calls spell it (0.9.3
@@ -527,6 +498,9 @@ public sealed class FileMoves(ApertureDatabase database)
         FileNotFoundException when !File.Exists(from) => MoveOutcome.SourceGone,
         DirectoryNotFoundException when !File.Exists(from) => MoveOutcome.SourceGone,
         DirectoryNotFoundException => MoveOutcome.DestinationGone,
+        // The share dropped as the file moved, the file still where it was: the folder gone, as for the files after it
+        // (0.9.4 item 8, which tries them once more when it answers again).
+        IOException io when (io.HResult & 0xFFFF) is 53 or 59 or 64 or 67 or 1231 or 1236 && File.Exists(from) => MoveOutcome.DestinationGone,
         IOException when !placed && (File.Exists(to) || Directory.Exists(to)) => MoveOutcome.NameTaken, // taken meanwhile (a folder too: round 13)
         IOException io when (io.HResult & 0xFFFF) is 32 or 33 => MoveOutcome.InUse, // sharing or lock violation
         _ => MoveOutcome.Failed,

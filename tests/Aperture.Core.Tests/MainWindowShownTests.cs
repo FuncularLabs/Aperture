@@ -32,16 +32,6 @@ public class MainWindowShownTests
         public void ShowMessage(string title, string message, bool isError) { }
     }
 
-    private static T OffScreen<T>(T window) where T : Window
-    {
-        window.WindowStartupLocation = WindowStartupLocation.Manual;
-        window.Left = -20000;
-        window.Top = -20000;
-        window.ShowActivated = false;
-        window.ShowInTaskbar = false;
-        return window;
-    }
-
     private static IEnumerable<DependencyObject> Descendants(DependencyObject node)
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
@@ -82,7 +72,7 @@ public class MainWindowShownTests
             service.Registry.SetItemCount(service.Registry.Add("Work", workDir).Id, 42); // recorded when it was last left
             var bar = new CatalogBarViewModel(service, new NoDialogs(), outer.Combine("Aperture Libraries"), outer.Combine("Pictures"));
             var vm = new MainViewModel(library, new ThumbnailService(library), bar);
-            var window = OffScreen(new MainWindow { Width = 1200, Height = 800, DataContext = vm });
+            var window = OnScreen.OffScreen(new MainWindow { Width = 1200, Height = 800, DataContext = vm });
             try
             {
                 List<string> Counts() => [.. Descendants(window).OfType<TextBlock>()
@@ -162,7 +152,7 @@ public class MainWindowShownTests
             var vm = new MainViewModel(library, new ThumbnailService(library));
             while (vm.TileSize > tileSize)
                 vm.ZoomOut();
-            var window = OffScreen(new MainWindow { Width = 900, Height = 760, DataContext = vm });
+            var window = OnScreen.OffScreen(new MainWindow { Width = 900, Height = 760, DataContext = vm });
             try
             {
                 window.Show();
@@ -435,7 +425,7 @@ public class MainWindowShownTests
             library.IndexRoot(library.AddRoot(photos.Combine("B", "Pictures"), "Pictures"));
             library.IndexRoot(library.AddRoot(photos.Combine("C", "Camera"), "Camera"));
             var vm = new MainViewModel(library, new ThumbnailService(library));
-            var window = OffScreen(new MainWindow { Width = 1280, Height = 800, DataContext = vm });
+            var window = OnScreen.OffScreen(new MainWindow { Width = 1280, Height = 800, DataContext = vm });
             try
             {
                 window.Show();
@@ -483,7 +473,7 @@ public class MainWindowShownTests
                 RenderTransform = new RotateTransform(),
             };
             var card = new Border { Visibility = Visibility.Collapsed, Child = spinner };
-            var host = OffScreen(new Window { Content = card, Width = 200, Height = 200 });
+            var host = OnScreen.OffScreen(new Window { Content = card, Width = 200, Height = 200 });
             try
             {
                 host.Show();

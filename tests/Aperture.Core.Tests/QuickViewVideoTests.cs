@@ -71,11 +71,9 @@ public class QuickViewVideoTests
             vm.DecodeQuickLookVideo = (_, _, _) => still?.Invoke();
             var players = new List<FakeVideoPlayer>();
             var opened = new List<string>();
-            var window = new MainWindow
+            var window = OnScreen.OffScreen(new MainWindow
             {
                 Width = 1000, Height = 700, DataContext = vm,
-                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
-                ShowActivated = false, ShowInTaskbar = false,
                 OpenViewed = v => opened.Add(v.QuickLookPath ?? "?"),
                 VideoPlayerFactory = factory ?? (() =>
                 {
@@ -83,7 +81,7 @@ public class QuickViewVideoTests
                     players.Add(player);
                     return player;
                 }),
-            };
+            });
             window.PlaybackPrefs = prefsPath is null ? PlaybackPrefsStore.InMemory() : new PlaybackPrefsStore(prefsPath);
             var closed = false;
             window.Closed += (_, _) => closed = true;

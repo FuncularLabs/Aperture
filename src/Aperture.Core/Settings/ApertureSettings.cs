@@ -62,6 +62,12 @@ public sealed class ApertureSettings
     public string[]? ExpandedFolders { get; set; }
 
     /// <summary>
+    /// Folders whose grid shows everything inside them, at every level (0.9.4 item 10), as "rootId|relDir" keys like
+    /// <see cref="ExpandedFolders"/>; <c>null</c> or empty: none (every folder starts off).
+    /// </summary>
+    public string[]? SubtreeFolders { get; set; }
+
+    /// <summary>
     /// The order the user dragged the library's top-level folders into, by root id; <c>null</c> until they first do
     /// (the folders are then alphabetical). Read leniently: a value that isn't a list of ids is ignored, never costing
     /// the other settings.
