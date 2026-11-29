@@ -5,6 +5,43 @@ All notable changes to Aperture Image Browser are documented here. The format fo
 
 ## [Unreleased]
 
+### Added
+- **Show everything inside.** Right-click any folder and tick **Show everything inside** to see
+  the photos and videos in all of its subfolders too, sorted and grouped by date together, so
+  the grid matches the folder's count. Aperture remembers it for each folder. While it's on, the
+  folder shows a stacked-folders icon, and each tile's caption names the folder its file is in
+  (with the folder above it when two folders share a name); hover over the caption to see the
+  folder's full path.
+- **`Del` and `Shift`+`Del`.** `Del` sends the selected files to the Recycle Bin, asking first
+  unless you turned that off; `Shift`+`Del` deletes them permanently and always asks. Both work
+  in quick view too, on the item shown.
+- **Delete in quick view and the preview pane.** Right-click the item shown and choose
+  **Delete**, or hold `Shift` as you right-click for **Delete permanently…**. After a delete,
+  quick view shows the next item (or the one before, at the end), and closes when nothing is
+  left.
+- **Open in File Explorer** on every folder's right-click menu opens the folder itself.
+- **"Looking for “Trips”…"** shows in the status bar while **Move to** checks a folder that's
+  slow to answer.
+
+### Changed
+- **A permanent delete removes the files' tags and notes.** A file sent to the Recycle Bin
+  keeps them, so it gets them back when restored.
+- **Most-used tags, tag suggestions and the tag manager count only files the library shows.**
+  A tag kept only for files that are gone, recycled, or on a drive that's away no longer sits
+  in the list; plug the drive back in, or restore the file, and its tags come back.
+- **More file names are read as just a date.** Names from Samsung (`SAM_`), Casio (`CIMG`), HTC
+  (`IMAG`) and other cameras (`PICT`) show no name line, unless a view mixes cameras, and so do
+  dates written with a month's name (`Jun 12, 2025, 06_13_09 PM.png`). A word with a counter
+  (`Final 2.jpg`, `Cover 2.jpg`) now shows its name line.
+- **Move to tries once more when a network share drops mid-move.** Files that found the folder
+  gone are moved again once the folder answers; any that still can't be reached are listed as
+  "couldn't be reached as they were moved".
+
+### Fixed
+- **Folders below a folder named `NUL`** (made from WSL or a Mac) can now be chosen in Move to.
+- **A file Aperture can't read** shows "Can't read this file" on its tile instead of an empty
+  square, and a file that's locked while its thumbnail is made no longer closes Aperture.
+
 ## [0.9.3] - 2026-11-27
 
 ### Added

@@ -36,15 +36,20 @@ on your machine — it never uploads anything or phones home.
   online-only cloud files, it asks whether to skip them, index them after the rest, or now
   (kept per folder if you like; change it from the folder's right-click menu). A folder on a
   drive that isn't plugged in, or a share that can't be reached, keeps its photos until it's back
-  (unless another drive takes its letter meanwhile).
+  (unless another drive takes its letter meanwhile). Right-click a folder and tick **Show
+  everything inside** to see the photos in all its subfolders too (Aperture remembers it for that
+  folder), or choose **Open in File Explorer**.
 - **Move to…** from a file's right-click menu moves it (or all of a selection) to another folder,
   with its tags and notes; it asks first when the folder is outside this library's folders.
   After the first move, it offers your recent and most-used folders, with **Choose a folder…**
   for any other. Cut and Copy put the whole selection on the clipboard, for Explorer (in quick
   view and the inspector pane, the item shown).
-- **Delete** from the right-click menu sends files to the Recycle Bin, asking first (until you
-  tick **Never ask again**; the menu's **Ask before deleting** turns it back on).
-  `Shift`+right-click shows **Delete permanently…**, which always asks. Tags and notes stay.
+- **Delete** from the right-click menu, or `Del`, sends files to the Recycle Bin, asking first
+  (until you tick **Never ask again**; the menu's **Ask before deleting** turns it back on).
+  `Shift`+right-click shows **Delete permanently…**, and `Shift`+`Del` does the same; it always
+  asks. In quick view and the preview pane they delete the item shown, and quick view moves on
+  to the next. Tags and notes stay with a file sent to the Recycle Bin, and go with one deleted
+  permanently.
 - **Separate libraries.** Keep a *Work* and a *Personal* library (or more) that never see
   each other's folders, tags, or search results. They're listed under **LIBRARIES** in the
   folder pane: click one to switch to it, drag one to reorder the list. Each library has its
