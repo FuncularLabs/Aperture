@@ -136,6 +136,11 @@ public class TagCountTests
 
             Assert.Equal(["shore"], manager.Tags.Select(t => t.Name)); // "gone" is still only on b.jpg: not listed
             Assert.True(manager.Changed);
+
+            manager.DeleteCommand.Execute(manager.Tags.Single());
+
+            Assert.True(manager.IsEmpty);
+            Assert.Equal(["gone"], f.Library.GetAnnotation(f.Photos.Combine("b.jpg")).Tags); // b's own kept, hidden
         });
     }
 }
