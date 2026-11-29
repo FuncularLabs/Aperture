@@ -475,6 +475,28 @@ public class MainWindowTemplateTests
     }
 
     [Fact]
+    public void TheTileTemplate_GivesTheCaptionItsFoldersPath_AndSaysWhenTheFileCantBeRead()
+    {
+        // 0.9.4 item 10 (V4): hovering the caption shows the folder it names; item D (R1): "Can't read this file" while the
+        // tile's IsUnreadable says so.
+        Sta.Run(() =>
+        {
+            var window = new MainWindow();
+            var grid = (ListBox)window.FindName("ItemsList");
+            var template = (DataTemplate)grid.Resources[new DataTemplateKey(typeof(TileVm))];
+            var tile = (Panel)template.LoadContent();
+            var caption = tile.Children.OfType<TextBlock>().Single(t => BindingOperations.GetBinding(t, TextBlock.TextProperty)?.Path?.Path == "Caption");
+            var square = (Grid)((Border)tile.Children[0]).Child;
+            var unreadable = square.Children.OfType<StackPanel>()
+                .Single(p => BindingOperations.GetBinding(p, UIElement.VisibilityProperty)?.Path?.Path == "IsUnreadable");
+
+            Assert.Equal("CaptionToolTip", BindingOperations.GetBinding(caption, FrameworkElement.ToolTipProperty)?.Path?.Path);
+            Assert.Contains(unreadable.Children.OfType<TextBlock>(), t => t.Text == "Can't read this file");
+            window.Close();
+        });
+    }
+
+    [Fact]
     public void TileLayoutsValues_AreInherited_AndReadAsSet()
     {
         Sta.Run(() =>

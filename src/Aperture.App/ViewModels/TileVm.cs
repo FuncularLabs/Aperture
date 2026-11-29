@@ -29,6 +29,7 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
     private readonly string _captionFormat = captionFormat;
     private BitmapSource? _thumbnail;
     private bool _loadStarted;
+    private bool _isUnreadable;
 
     private Annotation _annotation = annotation;
 
@@ -95,6 +96,15 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
         private set => SetProperty(ref _thumbnail, value);
     }
 
+    /// <summary>
+    /// Its picture can't be made: the file can't be read or decoded (0.9.4 item D). The tile says so; false while it loads.
+    /// </summary>
+    public bool IsUnreadable
+    {
+        get => _isUnreadable;
+        private set => SetProperty(ref _isUnreadable, value);
+    }
+
     private string? _nameLine;
 
     /// <summary>
@@ -153,9 +163,19 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
 
     private async void BeginLoad()
     {
-        var bitmap = await _thumbnails.LoadAsync(ItemId, FullPath, IsVideo, ThumbSize.Large, Item.MTimeUtc.Ticks);
+        BitmapSource? bitmap;
+        try
+        {
+            bitmap = await _thumbnails.LoadAsync(ItemId, FullPath, IsVideo, ThumbSize.Large, Item.MTimeUtc.Ticks);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            bitmap = null; // a locked file, a cloud file that won't come down: this tile's, never the app's end
+        }
         if (bitmap is not null)
             Thumbnail = bitmap;
+        else
+            IsUnreadable = true;
     }
 
     private static string FormatBytes(long bytes)

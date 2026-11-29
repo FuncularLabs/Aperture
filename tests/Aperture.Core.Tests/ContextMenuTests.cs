@@ -91,7 +91,7 @@ public class ContextMenuTests
 
             Assert.Equal("Open containing folder", headers[0]);
             Assert.Equal("Open in File Explorer", headers[1]); // 0.9.4 item 4
-            Assert.Equal("—", headers[2]);
+            Assert.Equal(["—", "Show everything inside", "—"], headers[2..5]); // item 10
             Assert.Contains("Include subfolders", headers);
             Assert.Contains("Rename", headers);
             Assert.Contains("Remove folder", headers);
@@ -107,6 +107,53 @@ public class ContextMenuTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EveryFoldersShowEverythingInside_IsCheckable_BoundTwoWay_AndShowsTheDepthIcon(bool isRoot)
+    {
+        // 0.9.4 item 10 (V1, V3): the menu item checks the node's flag both ways; while it's on, the Depth icon shows, and a
+        // subfolder's plain folder icon gives way to it.
+        Sta.Run(() =>
+        {
+            var window = new MainWindow();
+            var node = Node(isRoot);
+            var (row, menu) = FolderRow(window, node);
+            var item = menu.Items.OfType<MenuItem>().Single(i => i.Header as string == "Show everything inside");
+            var binding = BindingOperations.GetBinding(item, MenuItem.IsCheckedProperty);
+            var depth = (FrameworkElement)Descendants(row).OfType<Image>().Single(i => i.Name == "DepthIcon");
+            var plain = (FrameworkElement)Descendants(row).OfType<System.Windows.Shapes.Path>().Single(p => p.Name == "FolderIcon");
+
+            Assert.True(item.IsCheckable);
+            Assert.Equal("ShowsEverythingInside", binding?.Path.Path);
+            Assert.Equal(BindingMode.TwoWay, binding!.Mode);
+            Assert.False(item.IsChecked);
+            Assert.Equal(Visibility.Collapsed, depth.Visibility);
+            Assert.Equal(isRoot ? Visibility.Collapsed : Visibility.Visible, plain.Visibility);
+
+            item.IsChecked = true; // as a click on it does
+            Settle();
+
+            Assert.True(node.ShowsEverythingInside);
+            Assert.Equal(Visibility.Visible, depth.Visibility);
+            Assert.Equal(Visibility.Collapsed, plain.Visibility);
+            window.Close();
+        });
+    }
+
+    private static void Settle() =>
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject node)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>())
+        {
+            yield return child;
+            foreach (var below in Descendants(child))
+                yield return below;
+        }
+    }
+
     [Fact]
     public void ASubfolder_HasAMenuOfThatAlone()
     {
@@ -116,7 +163,7 @@ public class ContextMenuTests
             var (_, menu) = FolderRow(window, Node(isRoot: false));
 
             Assert.Equal(Visibility.Visible, menu.Visibility);
-            Assert.Equal(["Open containing folder", "Open in File Explorer"], VisibleHeaders(menu));
+            Assert.Equal(["Open containing folder", "Open in File Explorer", "—", "Show everything inside"], VisibleHeaders(menu));
             window.Close();
         });
     }

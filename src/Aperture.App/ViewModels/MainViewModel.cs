@@ -71,6 +71,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // Folder-tree nodes the user left expanded ("rootId|relDir"). Null means nothing has ever been
     // saved, which is what makes a fresh install differ from "the user collapsed everything".
     private HashSet<string>? _expandedFolders;
+    private HashSet<string> _subtreeFolders = new(StringComparer.OrdinalIgnoreCase); // Show everything inside (0.9.4 item 10)
     private bool _restoringExpansion;
 
     // Folder navigation: null root = home (all included roots).
@@ -189,6 +190,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         // Null (never saved) leaves RestoreExpansion to fall back to "roots expanded".
         _expandedFolders = _library.Settings.Current.ExpandedFolders is { } saved ? [.. saved] : null;
+        _subtreeFolders = new(_library.Settings.Current.SubtreeFolders ?? [], StringComparer.OrdinalIgnoreCase);
 
         LoadRoots();
         LoadAnnotations();
@@ -2881,6 +2883,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var wasCurrent = _location.RootId == rootVm.Id;
         _library.RemoveRoot(rootVm.Id);
         OnlineOnlyAnswers.Forget(rootVm.Id); // C8: its kept answer goes with it
+        if (_subtreeFolders.RemoveWhere(k => k.StartsWith($"{rootVm.Id}|", StringComparison.Ordinal)) > 0)
+            _library.Settings.Update(s => s.SubtreeFolders = [.. _subtreeFolders]);
         Roots.Remove(rootVm);
         if (wasCurrent)
             _location = (null, "");
@@ -3014,7 +3018,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         List<LibraryRow> Rows, string Format, SortOption Sort, string Query,
         (long? RootId, string RelDir) Location, bool GroupByDate,
         Dictionary<string, Annotation> Annotations, SectionExpansion Toggles,
-        bool ShowImages, bool ShowVideos, Dictionary<long, TileVm> Pool, int TilesPerRow);
+        bool ShowImages, bool ShowVideos, Dictionary<long, TileVm> Pool, int TilesPerRow, bool Subtree);
 
     // Mode and Groupings: the date grouping chosen, and the section sizes it was chosen from (null without date sections).
     // ShowsNames: a tile has a name line (read off the UI thread, as the tiles are made).
@@ -3035,7 +3039,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _showImages,
         _showVideos,
         _tilePool,
-        TilesPerRow);
+        TilesPerRow,
+        ShowsEverythingInside());
+
+    // The folder shown has Show everything inside on (0.9.4 item 10).
+    private bool ShowsEverythingInside() =>
+        _location.RootId is { } rootId && _subtreeFolders.Contains($"{rootId}|{_location.RelDir}");
 
     /// <summary>Pure: builds tiles + fresh sections from the snapshot. Touches no shared/UI state, so it is thread-safe.</summary>
     private ViewBuild ComputeView(BuildInputs input)
@@ -3052,7 +3061,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
         else
         {
-            media = ComputeMediaFor(input.Rows, input.Location);
+            media = ComputeMediaFor(input.Rows, input.Location, input.Subtree);
         }
 
         // Top-bar "Show: Pictures / Videos" filter.
@@ -3064,6 +3073,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var camerasMixed = FileNameStamp.CameraPrefixesMixed(media.Select(r => r.Item.FileName));
         var plain = new TileLook(camerasMixed);
         Func<LibraryRow, TileLook> look = _ => plain;
+        if (input.Subtree && input.Query.Length == 0)
+        {
+            // Each caption names its file's own folder, told apart within the library (Paul's answer C4).
+            var labels = FolderCaptions.Of(input.Rows.Select(r => (FolderOf(r), NamedFolderOf(r))));
+            var looks = new Dictionary<string, TileLook>(StringComparer.OrdinalIgnoreCase);
+            look = r =>
+            {
+                var folder = FolderOf(r);
+                if (!looks.TryGetValue(folder, out var l))
+                    looks[folder] = l = new TileLook(camerasMixed, labels.GetValueOrDefault(folder), FileMoves.WithoutPrefix(folder));
+                return l;
+            };
+        }
         var sections = new Dictionary<long, SectionVm>();
         List<TileVm> tiles;
         BucketMode? mode = null;
@@ -3086,7 +3108,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Identifies the current view (folder or search) for per-location scroll memory.</summary>
     public string LocationKey =>
-        _searchText.Trim().Length > 0 ? "search" : $"{_location.RootId}|{_location.RelDir}";
+        _searchText.Trim().Length > 0 ? "search"
+        : $"{_location.RootId}|{_location.RelDir}" + (ShowsEverythingInside() ? "|everything" : "");
+
+    private static string FolderOf(LibraryRow row) => Path.GetDirectoryName(row.FullPath) ?? "";
+
+    // A file's folder as the library names it: its top-level folder's name, then the folders below.
+    private static string NamedFolderOf(LibraryRow row) =>
+        GetDir(row.Item.RelPath) is { Length: > 0 } dir ? $"{row.RootAlias}\\{dir}" : row.RootAlias;
 
     /// <summary>Raised just before the grid's items change (so the view can save its scroll position).</summary>
     public event Action? ViewApplying;
@@ -3175,8 +3204,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         QuickLookCaption = $"{tiles[at].FileName}   ·   {at + 1} / {tiles.Count:n0}";
     }
 
-    /// <summary>Media files directly inside the given folder (non-recursive).</summary>
-    private static List<LibraryRow> ComputeMediaFor(List<LibraryRow> rows, (long? RootId, string RelDir) loc)
+    /// <summary>Media files directly inside the given folder; with <paramref name="everythingInside"/>, at every level below it too.</summary>
+    private static List<LibraryRow> ComputeMediaFor(List<LibraryRow> rows, (long? RootId, string RelDir) loc, bool everythingInside)
     {
         // "Everything" (no root) shows the whole union; a folder shows its direct media
         // (subfolders live in the tree, so they aren't duplicated as tiles here).
@@ -3186,10 +3215,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var media = new List<LibraryRow>();
         foreach (var r in rows)
             if (r.Item.RootId == loc.RootId.Value
-                && string.Equals(GetDir(r.Item.RelPath), loc.RelDir, StringComparison.OrdinalIgnoreCase))
+                && (everythingInside ? IsAtOrBelow(GetDir(r.Item.RelPath), loc.RelDir)
+                    : string.Equals(GetDir(r.Item.RelPath), loc.RelDir, StringComparison.OrdinalIgnoreCase)))
                 media.Add(r);
         return media;
     }
+
+    // A folder (a path inside its root) is the folder given, or inside it: "Trips\2024" is inside "Trips"; "Trips 2" isn't.
+    private static bool IsAtOrBelow(string dir, string folder) =>
+        folder.Length == 0
+        || (dir.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && (dir.Length == folder.Length || dir[folder.Length] == '\\'));
 
     // --- Folder tree --------------------------------------------------------
 
@@ -3204,7 +3239,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var subs = Index.Subfolders(rootVm.Id, "");
             FolderTree.Add(new FolderNodeVm(
                 rootVm.Id, "", rootVm.Alias, isRoot: true, hasChildren: subs.Count > 0,
-                rootVm, TreeCount(rootVm), LoadChildNodes, OnNodeExpandedChanged)
+                rootVm, TreeCount(rootVm), LoadChildNodes, OnNodeExpandedChanged,
+                showsEverythingInside: _subtreeFolders.Contains($"{rootVm.Id}|"),
+                onShowsEverythingInsideChanged: OnShowsEverythingInsideChanged)
             {
                 FullPath = rootVm.Path,
                 Disambiguator = labels[i],
@@ -3274,11 +3311,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         return Index.Subfolders(rootId, relDir)
             .Select(s => new FolderNodeVm(
                 rootId, s.RelDir, s.Name, isRoot: false, s.HasChildren, null, s.Count,
-                LoadChildNodes, OnNodeExpandedChanged, s.IsShown, OnFolderShownChanged)
+                LoadChildNodes, OnNodeExpandedChanged, s.IsShown, OnFolderShownChanged,
+                _subtreeFolders.Contains($"{rootId}|{s.RelDir}"), OnShowsEverythingInsideChanged)
             {
                 FullPath = rootPath.Length == 0 ? "" : Path.Combine(rootPath, s.RelDir),
             })
             .ToList();
+    }
+
+    // A folder's Show everything inside (0.9.4 item 10): kept with the library; the grid built again if it's the folder shown.
+    private void OnShowsEverythingInsideChanged(FolderNodeVm node, bool on)
+    {
+        if (on)
+            _subtreeFolders.Add(node.Key);
+        else
+            _subtreeFolders.Remove(node.Key);
+        _library.Settings.Update(s => s.SubtreeFolders = [.. _subtreeFolders]);
+        if (_location.RootId == node.RootId && string.Equals(_location.RelDir, node.RelDir, StringComparison.OrdinalIgnoreCase))
+            RequestBuildView();
     }
 
     /// <summary>
