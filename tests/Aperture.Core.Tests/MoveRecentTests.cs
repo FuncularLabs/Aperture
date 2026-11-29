@@ -275,22 +275,58 @@ public class MoveRecentTests
         });
     }
 
-    [Fact]
-    public void ARecentFolderThroughADevicesName_IsSaidAndDropped()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFolderBelowANulFolder_IsMovedInto_PickedOrRecent_AndKept(bool recent)
     {
-        // Review round 21, R N-3: Windows reads "NUL" as the device only as a path's last name, so "…\NUL\Trips" read as
-        // itself; and the look, finding no Trips, looked at "…\NUL" alone, opened the device, and said "can't be reached"
-        // at every use, for good. The folder above is read as Windows reads it: said, and dropped.
+        // 0.9.4 item 9: a move into "…\NUL\Trips" works (Windows reads a device's name only as a path's last name), so it
+        // isn't refused: the check reads the path as the move does. The folder is made as WSL or a Mac would, through \\?\.
         Sta.Run(() =>
         {
             using var f = new Fixture();
-            var odd = f.Outside.Combine("NUL", "Trips");
-            f.Remember(f.Trips, odd);
+            var nul = f.Outside.Combine("NUL");
+            var below = Path.Combine(nul, "Trips");
+            Directory.CreateDirectory(@"\\?\" + below);
+            try
+            {
+                if (recent)
+                {
+                    f.Remember(below);
+                    f.MoveToRecent(below, "a.jpg");
+                }
+                else
+                {
+                    f.PickAndMove(below, "a.jpg");
+                }
 
-            f.MoveToRecent(odd, "a.jpg");
+                Assert.Empty(f.Summaries);
+                Assert.True(File.Exists(@"\\?\" + Path.Combine(below, "a.jpg")));
+                Assert.False(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+                Assert.Equal([below], f.History);
+            }
+            finally
+            {
+                Directory.Delete(@"\\?\" + nul, recursive: true);
+            }
+        });
+    }
 
-            Assert.Equal(MainViewModel.NothingMovedInto("NUL"), Assert.Single(f.Summaries));
-            Assert.Equal([f.Trips], f.History);
+    [Fact]
+    public void AFolderNamedAsADevice_IsStillRefused()
+    {
+        // Item 9's neighbour: "…\NUL" itself is read as the device by the move too: said, nothing moved, not remembered.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var nul = f.Outside.Combine("NUL");
+            var nulIsADevice = Path.GetFullPath(nul).StartsWith(@"\\.\", StringComparison.Ordinal);
+
+            f.PickAndMove(nul, "a.jpg");
+
+            Assert.Equal(nulIsADevice ? MainViewModel.NothingMovedInto("NUL") : "Nothing was moved: the folder “NUL” can't be reached right now (its drive or share may be away).",
+                Assert.Single(f.Summaries));
+            Assert.Empty(f.History);
             Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
         });
     }
@@ -449,23 +485,6 @@ public class MoveRecentTests
         while (reader.Read())
             paths.Add(reader.GetString(0));
         return paths;
-    }
-
-    [Fact]
-    public void AFolderPickedThroughADevicesName_IsSaid_AndNotRemembered()
-    {
-        // Review round 22, R-2: R4's rule holds for a folder picked as for a recent one: "…\NUL\Trips" is said, nothing is
-        // moved, and it isn't remembered (it would be dropped at its next use).
-        Sta.Run(() =>
-        {
-            using var f = new Fixture();
-
-            f.PickAndMove(f.Outside.Combine("NUL", "Trips"), "a.jpg");
-
-            Assert.Equal(MainViewModel.NothingMovedInto("NUL"), Assert.Single(f.Summaries));
-            Assert.Empty(f.History);
-            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
-        });
     }
 
     [Fact]
@@ -656,6 +675,180 @@ public class MoveRecentTests
             File.Delete(gone);
 
             Assert.Equal([f.Trips], f.Vm.MoveChoices(tile).Select(c => c.Path));
+        });
+    }
+
+    // --- 0.9.4 item 7: "Looking for …" while the folder is looked for; which library it is, off the UI thread. ---
+
+    [Fact]
+    public void WhileARecentFolderIsLookedAt_TheStatusSaysLookingForIt()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Remember(f.Trips);
+            using var answer = new ManualResetEventSlim();
+            f.Vm.LookAtFolder = folder =>
+            {
+                answer.Wait(Wait);
+                return FolderLook.Of(folder);
+            };
+
+            f.Vm.MoveToFolderCommand.Execute(new MoveToChoice(f.Tile("a.jpg"), f.Trips));
+            Assert.True(Sta.PumpUntil(() => f.Vm.MoveText == "Looking for “Trips”…", Wait), $"said “{f.Vm.MoveText}”");
+            answer.Set();
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsMoving, Wait), "still moving");
+
+            Assert.Equal("", f.Vm.MoveText);
+            Assert.True(File.Exists(Path.Combine(f.Trips, "a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void WhileTheOtherLibrariesAreRead_TheStatusSaysLookingForTheFolder_AndItClearsForTheQuestion()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            using var answer = new ManualResetEventSlim();
+            string? saidAtTheQuestion = null;
+            f.Vm.OtherLibraries = () =>
+            {
+                answer.Wait(Wait);
+                return [];
+            };
+            f.Vm.ConfirmMove = _ =>
+            {
+                saidAtTheQuestion = f.Vm.MoveText;
+                return false;
+            };
+            f.Chosen = f.Outside.Path;
+
+            f.Vm.MoveToCommand.Execute(f.Tile("a.jpg"));
+            Assert.True(Sta.PumpUntil(() => f.Vm.MoveText == $"Looking for “{Path.GetFileName(f.Outside.Path)}”…", Wait),
+                $"said “{f.Vm.MoveText}”");
+            answer.Set();
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsMoving, Wait), "still moving");
+
+            Assert.Equal("", saidAtTheQuestion);
+            Assert.Equal("", f.Vm.MoveText);
+        });
+    }
+
+    [Fact]
+    public void WhichLibraryTheFolderIs_IsWorkedOutOffTheUiThread()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var ui = Environment.CurrentManagedThreadId;
+            var (onUi, offUi) = (0, 0);
+            f.Vm.ClassifyDestination = (folder, roots, others) =>
+            {
+                Interlocked.Increment(ref Environment.CurrentManagedThreadId == ui ? ref onUi : ref offUi);
+                return MoveDestination.Classify(folder, roots, others);
+            };
+            f.Remember(f.Trips);
+
+            f.MoveToRecent(f.Trips, "a.jpg");          // this library's
+            f.PickAndMove(f.Outside.Path, "b.jpg");    // none's: read again with the other libraries
+
+            Assert.Equal(0, Volatile.Read(ref onUi));
+            Assert.Equal(3, Volatile.Read(ref offUi));
+            Assert.True(File.Exists(Path.Combine(f.Trips, "a.jpg")));
+            Assert.True(File.Exists(f.Outside.Combine("b.jpg")));
+        });
+    }
+
+    // --- 0.9.4 item 8: one retry when a share drops mid-move. ---
+
+    [Fact]
+    public void AShareThatDropsMidMove_AndAnswersAgain_TheFilesAreTriedOnceMore()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var shared = f.Outside.Combine("Shared");
+            Directory.CreateDirectory(shared);
+            f.Remember(shared);
+            var calls = 0;
+            f.Library.MovingFile = _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                    Directory.Move(shared, shared + " (away)"); // the share drops before the first file
+            };
+            var looks = 0;
+            f.Vm.LookAtFolder = folder =>
+            {
+                Interlocked.Increment(ref looks);
+                if (Directory.Exists(shared + " (away)"))
+                    Directory.Move(shared + " (away)", shared); // and answers again by the look after the move
+                return FolderLook.Of(folder);
+            };
+            f.Select("a.jpg", "b.jpg");
+
+            f.MoveToRecent(shared, "a.jpg");
+
+            Assert.Empty(f.Summaries);
+            Assert.Equal(4, calls); // two files, twice
+            Assert.True(File.Exists(Path.Combine(shared, "a.jpg")));
+            Assert.True(File.Exists(Path.Combine(shared, "b.jpg")));
+            Assert.Equal([shared], f.History);
+        });
+    }
+
+    [Fact]
+    public void AShareThatDropsMidMove_TheFilesStillFindingItGone_AreSaidCouldntBeReached_OnceTried()
+    {
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var shared = f.Outside.Combine("Shared");
+            Directory.CreateDirectory(shared);
+            f.Remember(shared);
+            var calls = 0;
+            f.Library.MovingFile = _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                    Directory.Move(shared, shared + " (away)");
+                else if (calls == 3)
+                    Directory.Move(shared + " (away)", shared + " (away again)"); // gone again as the retry starts
+            };
+            f.Vm.LookAtFolder = _ => FolderPresence.There; // it answered, by the look after the move
+            f.Select("a.jpg", "b.jpg");
+
+            f.MoveToRecent(shared, "a.jpg");
+
+            Assert.Equal(4, calls); // tried once more, not again
+            Assert.Equal("Moved 0 of 2 files to “Shared”.\n\nNot moved:\n• 2 — the folder couldn't be reached as they were moved",
+                Assert.Single(f.Summaries));
+            Assert.Equal([shared], f.History); // there by its look: kept
+            Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
+        });
+    }
+
+    [Fact]
+    public void AFolderFoundGoneAfterTheMove_IsntTriedAgain()
+    {
+        // Item 8's neighbour: the look after the move finds it gone, as 0.9.3 says it: no retry.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var going = f.Outside.Combine("Going");
+            Directory.CreateDirectory(going);
+            f.Remember(going);
+            var calls = 0;
+            f.Library.MovingFile = _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                    Directory.Delete(going);
+            };
+
+            f.MoveToRecent(going, "a.jpg");
+
+            Assert.Equal(1, calls);
+            Assert.Contains("isn't there any more", Assert.Single(f.Summaries));
+            Assert.Empty(f.History);
         });
     }
 

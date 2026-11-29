@@ -1699,6 +1699,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     internal Func<string, string> SpellAsPathCalls { get; set; } = FileMoves.AsPathCallsSpellIt;
 
+    /// <summary>
+    /// Whether a folder is this library's, another's, or none's (<see cref="MoveDestination.Classify"/>), called off the UI
+    /// thread: it reads every library folder's path as Windows does, which reads the disk for a ~ (0.9.4 item 7). A seam.
+    /// </summary>
+    internal Func<string, IReadOnlyList<Root>, IReadOnlyList<OtherLibrary>?, MoveDestination> ClassifyDestination { get; set; } =
+        (folder, roots, others) => MoveDestination.Classify(folder, roots, others);
+
     /// <summary>Asks whether to go on with a move out of what this library indexes. Settable for tests.</summary>
     internal Func<string, bool> ConfirmMove { get; set; } = ConfirmWithDialog;
 
@@ -1766,11 +1773,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         (name.Length > 0 && name[^1] is '.' or ' ' ? " (it ends in a dot or a space)" : "") +
         ", so Aperture can't move files into that folder.";
 
-    private static string Reason(MoveOutcome outcome, bool outOfReach) => outcome switch
+    private static string Reason(MoveOutcome outcome, bool outOfReach, bool retried) => outcome switch
     {
         MoveOutcome.NameTaken => "a file or folder of that name is already there",
         MoveOutcome.AlreadyThere => "already in that folder",
         MoveOutcome.SourceGone => "no longer on disk",
+        MoveOutcome.DestinationGone when retried => "the folder couldn't be reached as they were moved",
         MoveOutcome.DestinationGone when outOfReach => "the folder can't be reached right now (its drive or share may be away)",
         MoveOutcome.DestinationGone => "the folder isn't there any more",
         MoveOutcome.InUse => "in use by another program",
@@ -1784,9 +1792,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>
     /// What a move did, when it left any where they were, or moved any without their tags (M3, M4); null when it moved
     /// them all with their tags. <paramref name="outOfReach"/>: the folder some files found gone is only out of reach
-    /// (review round 6, R N-2).
+    /// (review round 6, R N-2). <paramref name="retried"/>: those still finding it gone were tried once more (0.9.4 item 8).
     /// </summary>
-    internal static string? MoveSummary(IReadOnlyList<FileMove> moves, string folder, bool outOfReach = false)
+    internal static string? MoveSummary(IReadOnlyList<FileMove> moves, string folder, bool outOfReach = false, bool retried = false)
     {
         var notMoved = moves.Where(m => m.Outcome is not (MoveOutcome.Moved or MoveOutcome.MovedTagsBehind)).ToList();
         var tagsBehind = moves.Count(m => m.Outcome == MoveOutcome.MovedTagsBehind);
@@ -1798,7 +1806,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     + "library couldn't be written, so they stay under the old path.";
         if (notMoved.Count > 0)
             text += "\n\nNot moved:\n" + string.Join("\n",
-                notMoved.GroupBy(m => Reason(m.Outcome, outOfReach)).Select(g => $"• {g.Count():n0} — {g.Key}"));
+                notMoved.GroupBy(m => Reason(m.Outcome, outOfReach, retried)).Select(g => $"• {g.Count():n0} — {g.Key}"));
         return text;
     }
 
@@ -1838,6 +1846,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         IsMoving = true;
         try
         {
+            // Said while the folder is looked for: a share that doesn't answer can take 42 s (0.9.4 item 7).
+            MoveText = $"Looking for “{NameOf(picked)}”…";
             // A recent folder: Windows' read of its name, then its look, off the UI thread (the read reads the disk for a ~
             // in the path: a share away held the window 42 s: 0.9.3 review round 18, R F-1).
             var (oddRecent, presence) = recent is null
@@ -1868,25 +1878,42 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (_closing)
                 return;
             var roots = Roots.Select(r => r.Model).ToList();
-            var at = MoveDestination.Classify(picked, roots, null);
+            var at = await Task.Run(() => ClassifyDestination(picked, roots, null));
+            if (_closing)
+                return;
             if (at.Kind != MoveDestinationKind.ThisLibrary)
             {
-                var others = await Task.Run(() => OtherLibraries()); // a share gone away can take a while (gate 9)
+                // A share gone away can take a while (gate 9).
+                at = await Task.Run(() => ClassifyDestination(picked, roots, OtherLibraries()));
                 if (_closing)
                     return;
-                at = MoveDestination.Classify(picked, roots, others);
+                MoveText = "";
                 if (!ConfirmMove(MoveQuestion(at, targets.Count)!))
                     return;
             }
 
             MoveText = $"Moving {Files(targets.Count)} to “{NameOf(at.FolderPath)}”…";
-            var moves = await _library.MoveFilesAsync(
-                [.. targets.Select(t => new MoveRequest(t.FullPath, t.Item.RootId, t.Item.RelPath))], at.FolderPath, at.RootId);
+            List<MoveRequest> requests = [.. targets.Select(t => new MoveRequest(t.FullPath, t.Item.RootId, t.Item.RelPath))];
+            var moves = await _library.MoveFilesAsync(requests, at.FolderPath, at.RootId);
             // The history first: a move that finishes as the library is switched is remembered too (R2). (At exit the window
             // waits for the library on the UI thread: this never runs then, and the folder isn't remembered.)
             var found = await RememberDestinationAsync(at.FolderPath, moves);
             if (_closing)
                 return;
+            // A share that dropped mid-move and answers again: the files that found the folder gone are moved once more
+            // (0.9.4 item 8). Those that find it gone again are said as such.
+            var retried = found == FolderPresence.There && moves.Any(m => m.Outcome == MoveOutcome.DestinationGone);
+            if (retried)
+            {
+                var again = await _library.MoveFilesAsync(
+                    [.. requests.Where((_, i) => moves[i].Outcome == MoveOutcome.DestinationGone)], at.FolderPath, at.RootId);
+                if (TookAFile(again))
+                    Prefs.Update(p => p with { MoveDestinations = MoveHistory.Record(p.MoveDestinations, at.FolderPath, DateTime.UtcNow.Ticks) });
+                var next = 0;
+                moves = [.. moves.Select(m => m.Outcome == MoveOutcome.DestinationGone ? again[next++] : m)];
+                if (_closing)
+                    return;
+            }
 
             RefreshAllAnnotationsInPlace(); // their tags now live under their new paths
             var affected = targets.Select(t => t.Item.RootId).Append(at.RootId ?? -1).Where(id => id >= 0).Distinct().ToList();
@@ -1903,7 +1930,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var outOfReach = found == FolderPresence.OutOfReach;
             if (outOfReach && moves.All(m => m.Outcome == MoveOutcome.DestinationGone))
                 ShowMoveSummary($"Nothing was moved: the folder “{NameOf(at.FolderPath)}” can't be reached right now (its drive or share may be away).");
-            else if (MoveSummary(moves, at.FolderPath, outOfReach) is { } summary)
+            else if (MoveSummary(moves, at.FolderPath, outOfReach, retried) is { } summary)
                 ShowMoveSummary(summary);
         }
         catch (ObjectDisposedException) when (_closing)
