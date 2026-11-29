@@ -15,11 +15,7 @@ public class OnScreenTests
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
-    private static Window OffScreenWindow() => new()
-    {
-        Width = 200, Height = 100, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
-        ShowActivated = false, ShowInTaskbar = false,
-    };
+    private static Window OffScreenWindow() => OnScreen.OffScreen(new Window { Width = 200, Height = 100 });
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -224,6 +220,50 @@ public class OnScreenTests
             done.Set();
             other.GetAwaiter().GetResult();
         }
+    }
+
+    [Fact]
+    public void AWindowShownThroughTheHelper_CantBeActivated_AndATestShowingOneWithout_Fails()
+    {
+        Sta.Run(() =>
+        {
+            var window = OffScreenWindow();
+            try
+            {
+                window.Show();
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(100));
+                window.ShowInTaskbar = true; // WPF rewrites the window's styles here; the helper's must survive
+                window.ShowInTaskbar = false;
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(50));
+                Assert.False(OnScreen.Activatable(new WindowInteropHelper(window).Handle));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+        // Off screen and shown without activating it, as the suite's windows were before the helper: Windows can still
+        // activate it (closing the user's own window does), so the test fails.
+        var failed = Assert.Throws<Xunit.Sdk.XunitException>(() => Sta.Run(() =>
+        {
+            var plain = new Window
+            {
+                Width = 200, Height = 100, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
+                ShowActivated = false, ShowInTaskbar = false,
+            };
+            try
+            {
+                plain.Show();
+                Assert.True(OnScreen.Activatable(new WindowInteropHelper(plain).Handle));
+                Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(100));
+            }
+            finally
+            {
+                plain.Close();
+            }
+        }));
+        Assert.Contains("showed Window, which Windows can activate", failed.Message);
     }
 
     [Fact]

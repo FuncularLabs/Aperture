@@ -116,10 +116,7 @@ public class DeleteDialogTests
         Sta.Run(() =>
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-            var dialog = new DeleteDialog(question)
-            {
-                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false,
-            };
+            var dialog = OnScreen.OffScreen(new DeleteDialog(question));
             dialog.ContentRendered += (_, _) => dialog.Dispatcher.BeginInvoke(() => act(dialog), DispatcherPriority.Background);
             var fallback = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Normal, (_, _) =>
             {
@@ -203,30 +200,19 @@ public class DeleteDialogTests
         public Exception? PressFailed;
     }
 
-    // Off screen and not activated (review round 45, R N-1: placed over an off-screen owner, Windows put the question on the
-    // nearest monitor, activated). Sta.Run fails a test that shows anything on a monitor (review round 46, R F-1).
-    private static void OffScreen(Window window)
-    {
-        window.WindowStartupLocation = WindowStartupLocation.Manual;
-        window.Left = -20000;
-        window.Top = -20000;
-        window.ShowActivated = false;
-    }
+    // Placed over an off-screen owner, Windows put the question on the nearest monitor, activated: the test places it.
+    private static void OffScreen(Window window) => OnScreen.OffScreen(window);
 
     private static Window OwnerOffScreen()
     {
-        var owner = new Window { Width = 300, Height = 200, ShowInTaskbar = false };
-        OffScreen(owner);
+        var owner = OnScreen.OffScreen(new Window { Width = 300, Height = 200 });
         owner.Show();
         return owner;
     }
 
-    // Runs act on the first Delete question this thread shows, once it's shown, until stopped. A press that throws is kept
-    // (the test fails on it) and the question closed; one still open 10 s after it was shown is closed, and the test fails;
-    // and so is one still open when the test stops it (review round 45, R N-2: a press that left it open hung the run;
-    // round 46, D F-2: a press that threw, inside the question's own loop, went to Delete's discarded task and left the
-    // question open, and the test passed; and the look stopped 10 s on if nothing was shown yet, so a question shown later
-    // would have held the run). Only this thread's: the presentation sources are the process's.
+    // Runs act on the first Delete question this thread shows, once it's shown, looking until stopped. A press that throws
+    // is kept (the test fails on it) and the question closed; one still open `patience` (10 s) after it was shown is closed,
+    // and the test fails; so is one still open when the test stops it. Only this thread's questions.
     private sealed class Presser(DispatcherTimer timer, Asked asked)
     {
         public void Stop()
@@ -244,8 +230,9 @@ public class DeleteDialogTests
         [.. PresentationSource.CurrentSources.OfType<PresentationSource>().Where(p => p.CheckAccess())
             .Select(p => p.RootVisual).OfType<DeleteDialog>().Where(d => d.IsVisible)];
 
-    private static Presser PressWhenShown(Window owner, Action<DeleteDialog> act, Asked asked)
+    private static Presser PressWhenShown(Window owner, Action<DeleteDialog> act, Asked asked, TimeSpan? patience = null)
     {
+        var leftOpenAfter = patience ?? TimeSpan.FromSeconds(10);
         DateTime? shownAt = null;
         var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) =>
         {
@@ -268,7 +255,7 @@ public class DeleteDialogTests
                     dialog.Close();
                 }
             }
-            else if (shownAt is { } at && DateTime.UtcNow - at > TimeSpan.FromSeconds(10) && shown.Count > 0)
+            else if (shownAt is { } at && DateTime.UtcNow - at > leftOpenAfter && shown.Count > 0)
             {
                 asked.LeftOpen = true;
                 foreach (var open in shown)
@@ -369,6 +356,43 @@ public class DeleteDialogTests
         Assert.False(threw.LeftOpen);
         Assert.True(idle.LeftOpen);
         Assert.False(stillShown);
+    }
+
+    [Fact]
+    public void ThePressHarness_KeepsLookingUntilStopped_ForAQuestionShownLongAfterItsPatience()
+    {
+        // 0.9.3's carried item: a look that stopped `patience` on with nothing shown yet would leave a later question open.
+        var asked = new Asked();
+        Sta.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            var owner = OwnerOffScreen();
+            try
+            {
+                var press = PressWhenShown(owner, d => d.Close(), asked, patience: TimeSpan.FromMilliseconds(100));
+                try
+                {
+                    Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(600)); // six times its patience, nothing shown
+                    var question = new DeleteDialog(new DeleteQuestion(false, 2, null)) { Owner = owner };
+                    OffScreen(question);
+                    question.Show();
+                    Assert.True(Sta.PumpUntil(() => asked.Found && !question.IsVisible, TimeSpan.FromSeconds(10)),
+                        "the harness stopped looking before the question was shown");
+                }
+                finally
+                {
+                    press.Stop();
+                }
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+
+        Assert.True(asked.Found);
+        Assert.False(asked.LeftOpen);
+        Assert.Null(asked.PressFailed);
     }
 
     // Deletes for real (the test's own temp file only, refusing any other path), counting its calls.

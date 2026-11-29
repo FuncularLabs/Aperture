@@ -41,14 +41,12 @@ public class QuickViewZoomTests
             var library = new LibraryService(data.Path);
             library.IndexRoot(library.AddRoot(folder.Path, "Photos"));
             var vm = new MainViewModel(library, new ThumbnailService(library)) { QuickLookDecodeEdge = decodeEdge };
-            var window = new MainWindow
+            var window = OnScreen.OffScreen(new MainWindow
             {
                 Width = 1000, Height = 700, DataContext = vm, // fits a 1024 × 768 screen (CI's): a bigger window is cut to it
-                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000,
-                ShowActivated = false, ShowInTaskbar = false,
                 // A test that opens the item says so; any other would launch its default app mid-run (round Z4).
                 OpenViewed = _ => Assert.Fail("quick view opened the item in its default app"),
-            };
+            });
             try
             {
                 window.Show();

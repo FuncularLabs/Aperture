@@ -5,8 +5,8 @@ namespace Aperture.Core.Tests.Support;
 
 /// <summary>
 /// Runs a test body on its own STA thread, as WPF elements require, and rethrows what it throws. A body seen to show
-/// anything on a monitor (a window, a dialog, a popup), or to activate a window, fails, whatever else it did: seen while
-/// its dispatcher runs and as it ends (<see cref="OnScreen"/>).
+/// anything on a monitor (a window, a dialog, a popup), to show a window Windows could activate, or to activate one,
+/// fails, whatever else it did (<see cref="OnScreen"/>).
 /// </summary>
 public static class Sta
 {
@@ -28,7 +28,7 @@ public static class Sta
         thread.Start();
         thread.Join();
         if (seen is not null)
-            throw new Xunit.Sdk.XunitException($"The test {seen}: everything a test shows stays off screen, not activated",
+            throw new Xunit.Sdk.XunitException($"The test {seen}: everything a test shows stays off screen, never activated",
                 failure?.SourceException);
         failure?.Throw();
     }

@@ -25,10 +25,7 @@ public class OnlineOnlyDialogTests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             // Numbers are written in the user's format; these tests read them in en-US's (this thread's own culture).
             System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
-            var dialog = new OnlineOnlyDialog(folder, count)
-            {
-                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false,
-            };
+            var dialog = OnScreen.OffScreen(new OnlineOnlyDialog(folder, count));
             dialog.ContentRendered += (_, _) => dialog.Dispatcher.BeginInvoke(() => act(dialog), DispatcherPriority.Background);
             var fallback = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Normal, (_, _) =>
             {

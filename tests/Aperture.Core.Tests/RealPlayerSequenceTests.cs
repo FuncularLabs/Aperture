@@ -40,11 +40,7 @@ public class RealPlayerSequenceTests
             var copy = dir.Combine("clip.mp4");
             File.Copy(SampleClip(), copy);
             var host = new Border { Visibility = Visibility.Collapsed };
-            var window = new Window
-            {
-                Width = 400, Height = 300, Content = host, WindowStartupLocation = WindowStartupLocation.Manual,
-                Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
-            };
+            var window = OnScreen.OffScreen(new Window { Width = 400, Height = 300, Content = host });
             window.Show();
             var player = new MediaElementPlayer(host) { IsMuted = true };
             var playback = new VideoPlayback(PlaybackPrefsStore.InMemory(), () => player);
