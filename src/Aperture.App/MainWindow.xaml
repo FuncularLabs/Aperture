@@ -146,6 +146,16 @@
                       CommandParameter="{Binding Data.PreviewTile, Source={StaticResource Vm}}">
                 <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE8C6;" /></MenuItem.Icon>
             </MenuItem>
+            <!-- 0.9.4 item 2: the item shown; Delete permanently… on a right-click with Shift held (PreparePreviewMenu). -->
+            <Separator />
+            <MenuItem Header="Delete"
+                      Command="{Binding Data.DeleteShownFileCommand, Source={StaticResource Vm}}"
+                      CommandParameter="{Binding Data.PreviewTile, Source={StaticResource Vm}}">
+                <MenuItem.Icon><TextBlock Style="{StaticResource MenuIcon}" Text="&#xE74D;" /></MenuItem.Icon>
+            </MenuItem>
+            <MenuItem Header="Delete permanently…" Tag="DeletePermanently" Visibility="Collapsed"
+                      Command="{Binding Data.DeleteShownFilePermanentlyCommand, Source={StaticResource Vm}}"
+                      CommandParameter="{Binding Data.PreviewTile, Source={StaticResource Vm}}" />
         </ContextMenu>
         <SolidColorBrush x:Key="Panel" Color="#FFFFFF" />
         <SolidColorBrush x:Key="Line" Color="#E2E5EA" />
@@ -1383,7 +1393,7 @@
                                         ToolTip="Zoom in" />
                             </StackPanel>
                             <Border x:Name="PreviewImageHost"
-                                    ContextMenu="{StaticResource PreviewContextMenu}"
+                                    ContextMenu="{StaticResource PreviewContextMenu}" ContextMenuOpening="OnPreviewMenuOpening"
                                     Height="{Binding PreviewMode, Converter={StaticResource PreviewMode}, ConverterParameter=imgHeight}"
                                     CornerRadius="6" ClipToBounds="True" Background="#14141C">
                                 <Grid>
@@ -1490,7 +1500,7 @@
                  move it from there (MainWindow's ApplyQuickLookZoom); a zoomed image is dragged, and clipped here. -->
             <Border x:Name="QuickLookImageArea" Margin="72,60,72,72" Background="Transparent" Cursor="Hand"
                     ClipToBounds="True"
-                    ContextMenu="{StaticResource PreviewContextMenu}"
+                    ContextMenu="{StaticResource PreviewContextMenu}" ContextMenuOpening="OnPreviewMenuOpening"
                     MouseLeftButtonDown="OnQuickLookImageClick" MouseMove="OnQuickLookImageMove"
                     MouseLeftButtonUp="OnQuickLookImageUp" LostMouseCapture="OnQuickLookImageLostCapture"
                     SizeChanged="OnQuickLookAreaSizeChanged">

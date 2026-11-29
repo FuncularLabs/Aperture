@@ -395,12 +395,12 @@ public sealed class LibraryService : IDisposable
     public List<string> GetTagsByRecency() => _annotations.GetTagsByRecency();
 
     /// <summary>Current tags with item count + last-used, for search quick-picks.</summary>
-    public List<Annotations.TagUsage> GetTagUsage() => _annotations.GetTagUsage();
+    public List<Annotations.TagUsage> GetTagUsage(IEnumerable<string>? held = null) => _annotations.GetTagUsage(held);
 
     public void SaveAnnotation(string path, IReadOnlyList<string> tags, string note) =>
         _annotations.Save(path, tags, note);
 
-    public Dictionary<string, int> GetTagCounts() => _annotations.GetTagCounts();
+    public Dictionary<string, int> GetTagCounts(IEnumerable<string>? held = null) => _annotations.GetTagCounts(held);
 
     public void RenameTag(string oldTag, string newTag) => _annotations.RenameTag(oldTag, newTag);
 
@@ -573,6 +573,7 @@ public sealed class LibraryService : IDisposable
                     var done = FileDeleter.Delete([.. files.Select(f => f.Path)], permanent, shell, owner, linked.Token, ReadAttributes);
                     // Windows has deleted them: each file's outcome is given whatever their rows do (review round 31, R F-1).
                     var deleted = files.Where((_, i) => done[i].Outcome == DeleteOutcome.Deleted).ToList();
+                    var gone = deleted;
                     var removed = deleted.Count == 0;
                     if (!removed)
                     {
@@ -591,6 +592,8 @@ public sealed class LibraryService : IDisposable
                         if (!removed)
                             KeepRemoving(deleted); // busy, or failing: kept out, and the rows go once they can
                     }
+                    if (permanent && removed)
+                        ForgetAnnotations(gone);
                     return new DeleteResult(done, removed);
                 }
                 finally { linked.Dispose(); }
@@ -598,6 +601,28 @@ public sealed class LibraryService : IDisposable
             _indexTasks.RemoveAll(t => t.IsCompleted);
             _indexTasks.Add(task);
             return task;
+        }
+    }
+
+    // A permanent delete takes the files' tags and notes with them, under either spelling (0.9.4 item 5): one statement on a
+    // connection of its own, once their rows have gone. A library too busy for the rows keeps them; they aren't counted while
+    // their file isn't shown (GetTagCounts' held).
+    private void ForgetAnnotations(IReadOnlyList<DeleteRequest> deleted)
+    {
+        if (deleted.Count == 0)
+            return;
+        try
+        {
+            using var conn = _db.OpenMetadata();
+            using var wait = new BusyTimeout(conn, (long)DeleteBusyTimeout.TotalMilliseconds);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM annotations WHERE path IN (SELECT value FROM json_each(@paths));";
+            cmd.Parameters.AddWithValue("@paths",
+                System.Text.Json.JsonSerializer.Serialize(deleted.SelectMany(f => PathSpellings.Of(f.Path))));
+            cmd.ExecuteNonQuery();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
         }
     }
 

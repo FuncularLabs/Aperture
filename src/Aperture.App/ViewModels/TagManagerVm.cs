@@ -24,10 +24,14 @@ public sealed class TagItemVm(string name, int count) : ObservableObject
 public sealed class TagManagerVm : ObservableObject
 {
     private readonly LibraryService _library;
+    private readonly IReadOnlyCollection<string>? _held;
 
-    public TagManagerVm(LibraryService library)
+    /// <param name="library">The library whose tags these are.</param>
+    /// <param name="held">The files the library shows now: only they are counted, and a tag on none of them isn't listed.</param>
+    public TagManagerVm(LibraryService library, IReadOnlyCollection<string>? held = null)
     {
         _library = library;
+        _held = held;
         RenameCommand = new RelayCommand<TagItemVm>(Rename);
         DeleteCommand = new RelayCommand<TagItemVm>(Delete);
         Reload();
@@ -49,7 +53,7 @@ public sealed class TagManagerVm : ObservableObject
         var order = _library.GetTagsByRecency();
         for (var i = 0; i < order.Count; i++)
             rank.TryAdd(order[i], i);
-        foreach (var kv in _library.GetTagCounts()
+        foreach (var kv in _library.GetTagCounts(_held)
                      .OrderBy(k => rank.TryGetValue(k.Key, out var r) ? r : int.MaxValue)
                      .ThenBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
             Tags.Add(new TagItemVm(kv.Key, kv.Value));

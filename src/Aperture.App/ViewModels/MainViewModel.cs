@@ -109,7 +109,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // annotation/caption changes; a per-item mtime check refreshes tiles whose underlying file was re-indexed.
     private Dictionary<long, TileVm> _tilePool = [];
     private Dictionary<string, Annotation> _annotations = new(PathSpellings.Comparer); // either spelling of a path (review round 29)
-    private List<string> _availableTags = [];
 
     /// <summary>
     /// The libraries in the nav (every library, the open one marked; switch/new/open/rename/remove/delete), or
@@ -160,6 +159,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         MoveToFolderCommand = new RelayCommand<MoveToChoice>(c => _ = MoveToAsync(c?.Tile, c?.Path ?? ""), _ => !IsMoving && !IsDeleting);
         DeleteCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: false), _ => !IsMoving && !IsDeleting);
         DeletePermanentlyCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: true), _ => !IsMoving && !IsDeleting);
+        DeleteShownFileCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: false, shownOnly: true), _ => !IsMoving && !IsDeleting);
+        DeleteShownFilePermanentlyCommand = new RelayCommand<TileVm>(t => _ = DeleteAsync(t, permanent: true, shownOnly: true), _ => !IsMoving && !IsDeleting);
         CopyShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: false));
         CutShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: true));
         OpenContainingFolderCommand = new RelayCommand<TileVm>(OpenContainingFolder);
@@ -261,9 +262,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void LoadAnnotations()
     {
         _annotations = _library.GetAllAnnotations();
-        // Dialog suggestions use the blended popularity-vs-recency order (most relevant first).
-        _availableTags = TagQuickPicks.Order(_library.GetTagUsage());
     }
+
+    // The files the library shows now, the ones a tag's search can find: tags are counted and offered for these only (0.9.4,
+    // Paul's answer A). Kept for the rest, so a file back (restored, its drive plugged in) shows its tags again.
+    private List<string> HeldPaths() => [.. _allRows.Select(r => r.FullPath)];
 
     private Annotation AnnotationFor(LibraryRow row) =>
         _annotations.GetValueOrDefault(row.FullPath) ?? Annotation.Empty;
@@ -282,7 +285,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             .Select(t => { var a = AnnotationFor(t.Row); return new AnnotationTarget(t.FullPath, a.Tags, a.Note); })
             .ToList();
 
-        var vm = new AnnotationDialogVm(header, inputs, _availableTags);
+        // Suggestions in the blended popularity-vs-recency order (most relevant first).
+        var vm = new AnnotationDialogVm(header, inputs, TagQuickPicks.Order(_library.GetTagUsage(HeldPaths())));
         if (!ShowAnnotationDialog(vm))
             return;
 
@@ -907,7 +911,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>Called when the search box gains focus: recompute and show the tag quick-picks.</summary>
     public void OpenQuickPicks()
     {
-        var (tags, byUsage) = TagQuickPicks.Select(_library.GetTagUsage(), 12);
+        var (tags, byUsage) = TagQuickPicks.Select(_library.GetTagUsage(HeldPaths()), 12);
         QuickPickTags.Clear();
         foreach (var tag in tags)
             QuickPickTags.Add(tag);
@@ -1146,6 +1150,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Delete permanently… (Shift+right-click): the same files, for good, always asked first.</summary>
     public ICommand DeletePermanentlyCommand { get; }
+
+    /// <summary>Quick view's and the Preview pane's Delete, and Del in quick view (0.9.4 items 1–2): the item shown alone.</summary>
+    public ICommand DeleteShownFileCommand { get; }
+
+    /// <summary>Their Delete permanently… and Shift+Del: the item shown alone, for good, always asked first.</summary>
+    public ICommand DeleteShownFilePermanentlyCommand { get; }
 
     /// <summary>
     /// The user's app-wide preferences (0.9.3: Move to's recent folders, Delete's question). App gives every library's view
@@ -1415,12 +1425,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void ManageTags()
     {
-        var vm = new TagManagerVm(_library);
-        var dialog = new TagManagerDialog { DataContext = vm, Owner = System.Windows.Application.Current.MainWindow };
-        dialog.ShowDialog();
+        var vm = new TagManagerVm(_library, HeldPaths());
+        ShowTagManager(vm);
         if (vm.Changed)
             RefreshAllAnnotationsInPlace();
     }
+
+    /// <summary>The tag manager's dialog. A seam, so tests read what it lists without a window.</summary>
+    internal Action<TagManagerVm> ShowTagManager { get; set; } = vm =>
+        new TagManagerDialog { DataContext = vm, Owner = System.Windows.Application.Current.MainWindow }.ShowDialog();
 
     private void ExportAnnotations()
     {
@@ -2010,14 +2023,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// window shows for each file goes with it; the deleted leave the grid at once; what wasn't deleted is said; each
     /// affected folder that isn't watched or paused is indexed again, as after a move. Tags and notes stay.
     /// </summary>
-    private async Task DeleteAsync(TileVm? tile, bool permanent)
+    private async Task DeleteAsync(TileVm? tile, bool permanent, bool shownOnly = false)
     {
         if (_closing || IsMoving || IsDeleting)
             return;
         // The move's rule: checked by the delete, not here (round 1, F6). One file under every spelling the window shows it by
         // (in any case, and with the \\?\ a long library folder is kept in: review round 26, R N-1), asked about and counted
-        // once.
-        var targets = ActionTargets(tile, onDisk: false).DistinctBy(t => FileKey(t.FullPath), StringComparer.OrdinalIgnoreCase).ToList();
+        // once. The item shown (quick view, the Preview pane) alone, whatever else is selected.
+        var targets = (shownOnly ? (tile is null ? new List<TileVm>() : [tile]) : ActionTargets(tile, onDisk: false))
+            .DistinctBy(t => FileKey(t.FullPath), StringComparer.OrdinalIgnoreCase).ToList();
         if (targets.Count == 0)
             return;
         if (permanent || AskBeforeDeleting)
@@ -2027,6 +2041,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 return;
             if (!permanent && answer.NeverAsk)
                 AskBeforeDeleting = false;
+        }
+        // A video quick view plays holds its file open: its visit ends before Windows is asked, and begins again if it stays.
+        var letGo = shownOnly && _quickLookOpen && _quickLookTile is { IsVideo: true } shownVideo && ReferenceEquals(shownVideo, tile);
+        if (letGo)
+        {
+            _quickLookVisit++;
+            AnnounceQuickLookVisit(null);
         }
         // Every row the window shows for a file (two folders of the library can hold it): it goes once, they all go.
         var rowsOf = _allRows.ToLookup(r => FileKey(r.FullPath), StringComparer.OrdinalIgnoreCase);
@@ -2061,6 +2082,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                         _ = IndexRootAsync(rootVm.Model, watchAfter: false); // a watched folder follows by its watcher
                 }
             }
+            if (letGo && _quickLookOpen && ReferenceEquals(_quickLookTile, tile) && !deleted.Contains(FileKey(tile!.FullPath)))
+                ShowQuickLookAt(_quickLookIndex); // it stayed: shown again
             if (DeleteSummary(result.Files) is { } summary)
                 ShowDeleteSummary(summary);
         }
@@ -3091,6 +3114,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ItemsView));
         UpdateStatus();
         UpdateWindowTitle();
+        KeepQuickLookOn(build.MediaTiles);
 
         ViewApplied?.Invoke();
 
@@ -3098,6 +3122,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // up) that groups the dates differently: group again for this one.
         if (build.Groupings is { } groupings && groupings.ChooseMode(TilesPerRow) != build.Mode && !_closing)
             RequestBuildView();
+    }
+
+    // Quick view keeps showing its item across a rebuild, wherever it now is. One that's gone (deleted) gives way to the item
+    // after it, or the one before at the end; with none left, quick view closes (0.9.4 item 3).
+    private void KeepQuickLookOn(List<TileVm> tiles)
+    {
+        if (!_quickLookOpen || _quickLookTile is not { } shown)
+            return;
+        var at = tiles.FindIndex(t => t.ItemId == shown.ItemId);
+        if (at < 0)
+        {
+            if (tiles.Count == 0)
+                CloseQuickLook();
+            else
+                ShowQuickLookAt(Math.Clamp(_quickLookIndex, 0, tiles.Count - 1));
+            return;
+        }
+        _quickLookIndex = at;
+        if (!ReferenceEquals(tiles[at], shown))
+        {
+            _quickLookTile = tiles[at];
+            SelectedItem = tiles[at];
+        }
+        QuickLookCaption = $"{tiles[at].FileName}   ·   {at + 1} / {tiles.Count:n0}";
     }
 
     /// <summary>Media files directly inside the given folder (non-recursive).</summary>

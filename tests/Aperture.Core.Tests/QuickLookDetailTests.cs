@@ -235,7 +235,8 @@ public class QuickLookDetailTests
             Assert.True(Sta.PumpUntil(() => vm.QuickLookImage?.PixelWidth != 32, Wait), "nothing was loaded in full");
             Settle();
             Assert.Equal((64, 48), (vm.QuickLookImage!.PixelWidth, vm.QuickLookImage.PixelHeight)); // p0, not the newcomer
-            Assert.Equal(caption, vm.QuickLookCaption);
+            // The caption names the photo shown, at its place in the rebuilt grid (0.9.4 item 3, N3).
+            Assert.Equal(caption.Replace("1 / 2", "2 / 3", StringComparison.Ordinal), vm.QuickLookCaption);
         });
     }
 

@@ -75,14 +75,26 @@ public sealed class AnnotationStore
         return [.. tags];
     }
 
-    /// <summary>Tag -> number of files carrying it.</summary>
-    public Dictionary<string, int> GetTagCounts()
+    /// <summary>
+    /// Tag -> number of files carrying it: with <paramref name="held"/>, only those files, each once under either spelling
+    /// (0.9.4, Paul's answer A: the rest are kept, not counted).
+    /// </summary>
+    public Dictionary<string, int> GetTagCounts(IEnumerable<string>? held = null)
     {
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var annotation in GetAll().Values)
+        foreach (var annotation in Of(held))
             foreach (var tag in annotation.Tags)
                 counts[tag] = counts.GetValueOrDefault(tag) + 1;
         return counts;
+    }
+
+    private IEnumerable<Annotation> Of(IEnumerable<string>? held)
+    {
+        var all = GetAll();
+        if (held is null)
+            return all.Values;
+        var once = new HashSet<string>(PathSpellings.Comparer);
+        return [.. held.Where(once.Add).Select(all.GetValueOrDefault).OfType<Annotation>()];
     }
 
     /// <summary>Renames a tag across every file. Renaming onto an existing tag merges them.</summary>
@@ -129,12 +141,12 @@ public sealed class AnnotationStore
             .ToList();
     }
 
-    /// <summary>Current tags with their item count and last-used timestamp (for quick-picks).</summary>
-    public List<TagUsage> GetTagUsage()
+    /// <summary>Current tags with their item count and last-used timestamp (for quick-picks); with <paramref name="held"/>, as <see cref="GetTagCounts"/>.</summary>
+    public List<TagUsage> GetTagUsage(IEnumerable<string>? held = null)
     {
         EnsureSeeded();
         var stats = _stats.GetAll();
-        return GetTagCounts()
+        return GetTagCounts(held)
             .Select(kv => new TagUsage(kv.Key, kv.Value, stats.TryGetValue(kv.Key, out var s) ? s.LastUsedTicks : 0L))
             .ToList();
     }

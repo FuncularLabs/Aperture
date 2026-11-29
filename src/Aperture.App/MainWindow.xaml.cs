@@ -1052,9 +1052,26 @@ public partial class MainWindow : Window
             case Key.Right:
                 vm.QuickLookNextCommand.Execute(null);
                 return true;
+            case Key.Delete when (modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0:
+                // The item shown alone (0.9.4 item 1); Shift: for good.
+                (modifiers.HasFlag(ModifierKeys.Shift) ? vm.DeleteShownFilePermanentlyCommand : vm.DeleteShownFileCommand)
+                    .Execute(vm.PreviewTile);
+                return true;
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// The grid's Del and Shift+Del (0.9.4 item 1): the files the tile menu's Delete acts on, to the Recycle Bin, or for good.
+    /// True if it was one of them.
+    /// </summary>
+    internal bool GridDeleteKey(Key key, ModifierKeys modifiers)
+    {
+        if (ViewModel is not { } vm || key != Key.Delete || (modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0)
+            return false;
+        (modifiers.HasFlag(ModifierKeys.Shift) ? vm.DeletePermanentlyCommand : vm.DeleteCommand).Execute(vm.SelectedTile);
+        return true;
     }
 
     private void OnQuickLookWheel(object sender, MouseWheelEventArgs e)
@@ -1331,6 +1348,22 @@ public partial class MainWindow : Window
         DeletePermanentlyItem.Visibility = modifiers.HasFlag(ModifierKeys.Shift) && !fromKeyboard
             ? Visibility.Visible
             : Visibility.Collapsed;
+    }
+
+    private void OnPreviewMenuOpening(object sender, System.Windows.Controls.ContextMenuEventArgs e)
+    {
+        if (sender is FrameworkElement { ContextMenu: { } menu })
+            PreparePreviewMenu(menu, ModifiersNow(), fromKeyboard: OpenedFromKeyboard(e.CursorLeft, e.CursorTop));
+    }
+
+    /// <summary>
+    /// Quick view's and the Preview pane's menu (0.9.4 item 2): Delete permanently… shows only for a right-click with Shift
+    /// held, as on a tile.
+    /// </summary>
+    internal static void PreparePreviewMenu(System.Windows.Controls.ContextMenu menu, ModifierKeys modifiers, bool fromKeyboard)
+    {
+        foreach (var item in menu.Items.OfType<System.Windows.Controls.MenuItem>().Where(i => Equals(i.Tag, "DeletePermanently")))
+            item.Visibility = modifiers.HasFlag(ModifierKeys.Shift) && !fromKeyboard ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Lets go of the tile once the menu has closed, so it doesn't outlive a library switch.</summary>
@@ -1702,6 +1735,12 @@ public partial class MainWindow : Window
     {
         if (ViewModel is null || ViewModel.QuickLookOpen)
             return;
+
+        if (GridDeleteKey(e.Key, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
 
         if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
         {

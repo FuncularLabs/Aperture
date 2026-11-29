@@ -75,6 +75,36 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
+    public void APermanentDelete_RemovesTheDeletedFilesTagsAndNotes_ARecycleKeepsThem()
+    {
+        // 0.9.4 item 5 (A1): for good, the tags go with the file, under either spelling; a file not deleted keeps them, and
+        // so does one sent to the Recycle Bin (a restore brings them back).
+        using var f = new Fixture("a.jpg", "b.jpg", "c.jpg", "d.jpg");
+        foreach (var name in new[] { "a.jpg", "b.jpg", "c.jpg" })
+            f.Library.SaveAnnotation(f.Photos.Combine(name), ["beach"], "a note");
+        using (var conn = f.Library.Database.OpenMetadata())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "INSERT INTO annotations (path, tags, note, updated_ticks) VALUES (@p, '[\"old\"]', '', 1);";
+            cmd.Parameters.AddWithValue("@p", @"\?\" + f.Photos.Combine("d.jpg"));
+            cmd.ExecuteNonQuery();
+        }
+        var shell = new FakeShell();
+        shell.Busy.Add(f.Photos.Combine("b.jpg"));
+
+        f.Library.DeleteFilesAsync([f.Request("a.jpg"), f.Request("b.jpg"), f.Request("d.jpg")], permanent: true, shell, IntPtr.Zero)
+            .GetAwaiter().GetResult();
+        f.Library.DeleteFilesAsync([f.Request("c.jpg")], permanent: false, shell, IntPtr.Zero).GetAwaiter().GetResult();
+
+        Assert.Equal(Annotation.Empty.Tags, f.Library.GetAnnotation(f.Photos.Combine("a.jpg")).Tags);
+        Assert.Equal("", f.Library.GetAnnotation(f.Photos.Combine("a.jpg")).Note);
+        Assert.Empty(f.Library.GetAnnotation(f.Photos.Combine("d.jpg")).Tags); // kept under the \?\ spelling
+        Assert.Equal(["beach"], f.Library.GetAnnotation(f.Photos.Combine("b.jpg")).Tags); // in use: not deleted
+        Assert.Equal(["beach"], f.Library.GetAnnotation(f.Photos.Combine("c.jpg")).Tags); // recycled
+        Assert.Equal("a note", f.Library.GetAnnotation(f.Photos.Combine("c.jpg")).Note);
+    }
+
+    [Fact]
     public void TheRetryAndTheWaitForABusyLibrary_AreAsTheDesignSays()
     {
         // Review round 44, R N-1 (X5: "the library tries again every 2 seconds"; the design: "waiting out a busy library for a
