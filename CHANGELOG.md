@@ -24,11 +24,11 @@ All notable changes to Aperture Image Browser are documented here. The format fo
   slow to answer.
 
 ### Changed
-- **A permanent delete removes the files' tags and notes.** A file sent to the Recycle Bin
-  keeps them, so it gets them back when restored.
+- **A permanent delete removes the files' tags and notes** (unless Aperture is busy indexing at
+  that moment). A file sent to the Recycle Bin keeps them, so it gets them back when restored.
 - **Most-used tags, tag suggestions and the tag manager count only files the library shows.**
-  A tag kept only for files that are gone, recycled, or on a drive that's away no longer sits
-  in the list; plug the drive back in, or restore the file, and its tags come back.
+  A tag kept only for files that are gone or recycled no longer sits in the list; restore the
+  file and its tags come back.
 - **More file names are read as just a date.** Names from Samsung (`SAM_`), Casio (`CIMG`), HTC
   (`IMAG`) and other cameras (`PICT`) show no name line, unless a view mixes cameras, and so do
   dates written with a month's name (`Jun 12, 2025, 06_13_09 PM.png`). A word with a counter

@@ -289,6 +289,77 @@ public class QuickViewDeleteTests
         });
     }
 
+    // A key as Windows sends it to the window: the window's handlers run (tunnelling to the target), repeat as Windows marks
+    // a key held down.
+    private static void Press(System.Windows.UIElement target, Key key, bool repeat)
+    {
+        var args = new KeyEventArgs(Keyboard.PrimaryDevice, System.Windows.PresentationSource.FromVisual(target)!, Environment.TickCount, key)
+        {
+            RoutedEvent = Keyboard.PreviewKeyDownEvent,
+        };
+        typeof(KeyEventArgs).GetMethod("SetRepeat", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(args, [repeat]);
+        target.RaiseEvent(args);
+    }
+
+    [Theory]
+    [InlineData(ModifierKeys.None)]
+    [InlineData(ModifierKeys.Shift)]
+    public void AHeldDel_DeletesOnce_InQuickViewAndInTheGrid(ModifierKeys modifiers)
+    {
+        // Round 1, K-1: Windows repeats a held key; each repeat deleted the next item quick view moved on to.
+        WithWindow((f, window) =>
+        {
+            window.ModifiersNow = () => modifiers;
+            f.OpenQuickViewOn("p0.jpg");
+
+            Press(window, Key.Delete, repeat: false);
+            Press(window, Key.Delete, repeat: true);
+            Press(window, Key.Delete, repeat: true);
+            f.Settle(tilesLeft: 2);
+            Assert.True(Sta.PumpUntil(() => f.Vm.PreviewTile?.FileName == "p1.jpg", Wait));
+            Press(window, Key.Delete, repeat: true); // still held, on the next item
+
+            Assert.Single(f.Questions);
+            Assert.Equal(new[] { f.Photos.Combine("p0.jpg") }, f.Shell.Calls.Single().Paths);
+            Assert.Equal(modifiers == ModifierKeys.None, f.Shell.Calls.Single().Recycle);
+
+            f.Vm.CloseQuickLookCommand.Execute(null);
+            f.Vm.SelectedItem = f.Tile("p2.jpg");
+            var grid = (System.Windows.Controls.ListBox)window.FindName("ItemsList");
+            Press(grid, Key.Delete, repeat: true); // held since before: not a press of the grid's
+            Assert.Single(f.Questions);
+            Press(grid, Key.Delete, repeat: false);
+            f.Settle(tilesLeft: 1);
+            Assert.Equal(2, f.Questions.Count);
+            Assert.Equal(new[] { f.Photos.Combine("p2.jpg") }, f.Shell.Calls[1].Paths);
+        });
+    }
+
+    [Fact]
+    public void APermanentDelete_LeavesNoTagsForAFileThatComesBackUnderItsName()
+    {
+        // Round 1, R1-2 (A1): the window's own copy of the tags kept the deleted file's, and a new file at its path showed them.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture("p0.jpg", "p1.jpg");
+            f.Library.SaveAnnotation(f.Photos.Combine("p0.jpg"), ["beach"], "a note");
+            f.Vm.RefreshView();
+            Assert.True(Sta.PumpUntil(() => !f.Vm.IsLoadingView && f.Tiles.Any(t => t.FileName == "p0.jpg" && t.HasTags), Wait));
+
+            f.Vm.SelectedItem = f.Tile("p0.jpg");
+            f.Vm.DeletePermanentlyCommand.Execute(f.Tile("p0.jpg"));
+            f.Settle(tilesLeft: 1);
+            TestImages.Write(f.Photos.Combine("p0.jpg"), 32, 24); // a new file of that name (a re-export)
+            f.Library.IndexRoot(f.Root);
+            f.Vm.DeletedRowsSettledForTests([f.Root.Id]); // its folder read again, as after a run
+
+            Assert.True(Sta.PumpUntil(() => f.Tiles.Any(t => t.FileName == "p0.jpg"), Wait), "the new file isn't shown");
+            Assert.Empty(f.Tile("p0.jpg").Annotation.Tags);
+            Assert.Equal("", f.Tile("p0.jpg").Annotation.Note);
+        });
+    }
+
     [Fact]
     public void InQuickView_DelAndShiftDel_DeleteOnlyTheItemShown()
     {

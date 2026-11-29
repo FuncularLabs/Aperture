@@ -290,10 +290,10 @@ public partial class MainWindow : Window
             return;
         var modifiers = ModifiersNow();
 
-        // While quick-look is open it owns the keyboard.
+        // While quick-look is open it owns the keyboard. A Delete held down deletes once, not the next item and the next.
         if (ViewModel.QuickLookOpen)
         {
-            if (QuickLookKey(e.Key, modifiers))
+            if ((e.Key == Key.Delete && e.IsRepeat) || QuickLookKey(e.Key, modifiers))
                 e.Handled = true;
             return;
         }
@@ -1736,9 +1736,9 @@ public partial class MainWindow : Window
         if (ViewModel is null || ViewModel.QuickLookOpen)
             return;
 
-        if (GridDeleteKey(e.Key, Keyboard.Modifiers))
+        if ((e.Key == Key.Delete && e.IsRepeat) || GridDeleteKey(e.Key, ModifiersNow()))
         {
-            e.Handled = true;
+            e.Handled = true; // held down: once
             return;
         }
 

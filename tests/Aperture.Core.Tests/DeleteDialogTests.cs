@@ -23,8 +23,8 @@ public class DeleteDialogTests
     [Theory]
     [InlineData(false, 1, "You can restore it from the Recycle Bin (Windows asks first if it can't put it there). Its tags and notes stay in Aperture, and come back with it.")]
     [InlineData(false, 3, "You can restore them from the Recycle Bin (Windows asks first about any it can't put there). Their tags and notes stay in Aperture, and come back with them.")]
-    [InlineData(true, 1, "It won't go to the Recycle Bin. Its tags and notes stay in Aperture.")]
-    [InlineData(true, 3, "They won't go to the Recycle Bin. Their tags and notes stay in Aperture.")]
+    [InlineData(true, 1, "It won't go to the Recycle Bin, and its tags and notes go with it.")]
+    [InlineData(true, 3, "They won't go to the Recycle Bin, and their tags and notes go with them.")]
     public void TheDetail_SaysWhereTheyGo_AndThatWindowsAsksFirst(bool permanent, int count, string detail)
     {
         // Review round 19, D F-3 (X2, X4): a file Windows can't recycle (on a network drive) is deleted for good after its own

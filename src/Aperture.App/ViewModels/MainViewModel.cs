@@ -2050,7 +2050,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// Delete and Delete permanently… (0.9.3 item 3): the files the action is for, asked about first (for good: always;
     /// to the Recycle Bin: unless turned off), then deleted off the UI thread (tracked by the library). Every row the
     /// window shows for each file goes with it; the deleted leave the grid at once; what wasn't deleted is said; each
-    /// affected folder that isn't watched or paused is indexed again, as after a move. Tags and notes stay.
+    /// affected folder that isn't watched or paused is indexed again, as after a move. Tags and notes stay with a file
+    /// sent to the Recycle Bin and go with one deleted for good (0.9.4 item 5).
     /// </summary>
     private async Task DeleteAsync(TileVm? tile, bool permanent, bool shownOnly = false)
     {
@@ -2097,6 +2098,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 // Out of the grid at once, from the outcomes, then read again as the library has them (a library too busy to
                 // drop their rows, or failing to, leaves them out of its reads until they've gone, or their files are back or
                 // out of reach, and says so: OnDeletedRowsSettled).
+                if (permanent)
+                    LoadAnnotations(); // the library has forgotten their tags: a file that comes back under the name has none
                 SetRows(new LibraryContents([.. _allRows.Where(r => !deleted.Contains(FileKey(r.FullPath)))], _hiddenFolders), null);
                 RequestBuildView();
                 var affected = requests.Where(r => deleted.Contains(FileKey(r.Path))).SelectMany(r => r.Rows).Select(k => k.RootId).Distinct().ToList();

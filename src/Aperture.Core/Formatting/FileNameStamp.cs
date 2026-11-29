@@ -69,16 +69,17 @@ public static partial class FileNameStamp
         var name = Path.GetFileNameWithoutExtension(fileName ?? "");
         if (name.Any(c => !char.IsLetter(c) && !char.IsDigit(c) && !IsSeparator(c) && c is not ('(' or ')' or '~')))
             return false;
-        bool IsCameras(string word) => Boilerplate.Contains(word) || (!camerasMixed && PrefixesUnlessMixed.Contains(word));
+        bool IsCameras(Match run) =>
+            Boilerplate.Contains(run.Value) || (!camerasMixed && PrefixesUnlessMixed.Contains(run.Value) && IsAPrefix(name, run));
         var runs = Letters().Matches(name);
         var monthDate = HasAYear(name) && runs.Any(r => Months.Contains(r.Value) && BesideADay(name, r.Index, r.Length));
-        var stamped = monthDate || HasADateStamp(name) || runs.Any(r => IsCameras(r.Value));
+        var stamped = monthDate || HasADateStamp(name) || runs.Any(IsCameras);
         foreach (Match run in runs)
         {
             var word = run.Value;
             if (word.Length == 1 && char.IsAsciiLetter(word[0]) && BesideADigit(name, run.Index))
                 continue;
-            if (IsCameras(word) || (stamped && AfterAStamp.Contains(word)))
+            if (IsCameras(run) || (stamped && AfterAStamp.Contains(word)))
                 continue;
             if (monthDate && (Weekdays.Contains(word) || (Months.Contains(word) && BesideADay(name, run.Index, run.Length))))
                 continue;
@@ -90,8 +91,16 @@ public static partial class FileNameStamp
     /// <summary>The camera's prefix a file's name starts with (IMG, PXL, DSC, SAM, CIMG, …), in capitals; or null.</summary>
     public static string? CameraPrefixOf(string fileName)
     {
-        var first = Letters().Match(fileName ?? "");
-        return first.Success && first.Index == 0 && CameraPrefixes.Contains(first.Value) ? first.Value.ToUpperInvariant() : null;
+        var name = Path.GetFileNameWithoutExtension(fileName ?? "");
+        var first = Letters().Match(name);
+        return first.Success && IsAPrefix(name, first) && CameraPrefixes.Contains(first.Value) ? first.Value.ToUpperInvariant() : null;
+    }
+
+    // A camera's prefix starts the name and runs into "_", "-" or a digit (SAM_0001, CIMG0001); "Sam" alone is a name.
+    private static bool IsAPrefix(string name, Match run)
+    {
+        var after = run.Index + run.Length;
+        return run.Index == 0 && after < name.Length && (name[after] is '_' or '-' || char.IsDigit(name[after]));
     }
 
     /// <summary>Whether the names carry two or more cameras' prefixes: a view that mixes cameras.</summary>

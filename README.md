@@ -47,9 +47,9 @@ on your machine — it never uploads anything or phones home.
 - **Delete** from the right-click menu, or `Del`, sends files to the Recycle Bin, asking first
   (until you tick **Never ask again**; the menu's **Ask before deleting** turns it back on).
   `Shift`+right-click shows **Delete permanently…**, and `Shift`+`Del` does the same; it always
-  asks. In quick view and the preview pane they delete the item shown, and quick view moves on
-  to the next. Tags and notes stay with a file sent to the Recycle Bin, and go with one deleted
-  permanently.
+  asks. In quick view, the keys and the right-click menu delete the item shown, and quick view
+  moves on to the next; in the preview pane, its right-click menu does. Tags and notes stay with a
+  file sent to the Recycle Bin, and go with one deleted permanently.
 - **Separate libraries.** Keep a *Work* and a *Personal* library (or more) that never see
   each other's folders, tags, or search results. They're listed under **LIBRARIES** in the
   folder pane: click one to switch to it, drag one to reorder the list. Each library has its

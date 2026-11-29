@@ -138,6 +138,11 @@ public class FileNameStampTests
     [InlineData("May 12.jpg")]                              // a month and a day, no year: a name
     [InlineData("Smith, John.jpg")]                         // a comma separates; the words are still a name
     [InlineData("Monday 2026-11-14.jpg")]                   // a weekday counts only in a date with a month's name
+    [InlineData("Sam.jpg")]                                 // round 1, R1-1: a person's name, not Samsung's prefix
+    [InlineData("Sam 2.jpg")]
+    [InlineData("sam (3).jpg")]
+    [InlineData("Pict 2.jpg")]
+    [InlineData("Holiday SAM_0001.jpg")]                    // a prefix only where a name starts
     public void MoreThanAStamp(string name) => Assert.False(FileNameStamp.IsJustAStamp(name), name);
 
     [Theory]
@@ -175,6 +180,9 @@ public class FileNameStampTests
     [InlineData("IMG-20261114-WA0001.jpg", "IMG")]
     [InlineData("beach.jpg", null)]
     [InlineData("_MG_0042.JPG", null)]
+    [InlineData("Sam.jpg", null)]                // a word, not a prefix: a prefix runs into "_", "-" or a digit
+    [InlineData("Sam 2.jpg", null)]
+    [InlineData("sam_0001.jpg", "SAM")]
     public void CameraPrefixOf_IsTheNamesFirstWord_WhenItsACamerasPrefix(string name, string? prefix) =>
         Assert.Equal(prefix, FileNameStamp.CameraPrefixOf(name));
 }
