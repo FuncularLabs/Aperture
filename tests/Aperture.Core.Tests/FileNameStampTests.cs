@@ -83,6 +83,16 @@ public class FileNameStampTests
     [InlineData("Screenshot 2026-11-14 at 6.36.12 AM.png")]
     [InlineData(".jpg")]
     [InlineData("")]
+    [InlineData("SAM_0042.JPG")]                       // 0.9.4 item 6 (Paul's answer B): Samsung's, Casio's, HTC's, PICT
+    [InlineData("CIMG0042.JPG")]
+    [InlineData("IMAG0042.jpg")]
+    [InlineData("PICT0042.JPG")]
+    [InlineData("Jun 12, 2025, 06_13_09 PM.png")]      // a date with a month's name (Paul's Branding screenshot)
+    [InlineData("12 June 2025.jpg")]
+    [InlineData("Saturday, June 14, 2025 at 3.04.05 PM.png")]
+    [InlineData("HDR 2026-11-14.jpg")]                 // an after-stamp word with a date stamp
+    [InlineData("20261114 Final.jpg")]
+    [InlineData("IMG_1234 Final.jpg")]                 // …or a camera's word
     public void JustAStamp(string name) => Assert.True(FileNameStamp.IsJustAStamp(name), name);
 
     [Theory]
@@ -116,5 +126,55 @@ public class FileNameStampTests
     [InlineData("Cover.jpg")]
     [InlineData("A.jpg")]                                   // a letter alone is a name (review round 1, D nit 5)
     [InlineData("x.png")]
+    [InlineData("Final 2.jpg")]                             // 0.9.4 item 6: a word and a bare counter is a name
+    [InlineData("Cover 2.jpg")]
+    [InlineData("Portrait 2.jpg")]
+    [InlineData("Night 3.jpg")]
+    [InlineData("Burst 1.jpg")]
+    [InlineData("HDR 0042.jpg")]
+    [InlineData("Final 2019 (3).jpg")]                      // two runs of digits: still a counter, not a date
+    [InlineData("May 2025.jpg")]                            // a month beside a year, no day: a name
+    [InlineData("June.jpg")]
+    [InlineData("May 12.jpg")]                              // a month and a day, no year: a name
+    [InlineData("Smith, John.jpg")]                         // a comma separates; the words are still a name
+    [InlineData("Monday 2026-11-14.jpg")]                   // a weekday counts only in a date with a month's name
     public void MoreThanAStamp(string name) => Assert.False(FileNameStamp.IsJustAStamp(name), name);
+
+    [Theory]
+    [InlineData("SAM_0042.JPG")]
+    [InlineData("CIMG0042.JPG")]
+    [InlineData("IMAG0042.jpg")]
+    [InlineData("PICT0042.JPG")]
+    public void TheFourPrefixes_AreNames_InAViewThatMixesCameras(string name)
+    {
+        Assert.True(FileNameStamp.IsJustAStamp(name, camerasMixed: false), name);
+        Assert.False(FileNameStamp.IsJustAStamp(name, camerasMixed: true), name);
+    }
+
+    [Theory]
+    [InlineData("IMG_0042.JPG")]                            // the neighbour: the long-known prefixes stay stamps mixed or not
+    [InlineData("PXL_20261114_183612345.MP.jpg")]
+    [InlineData("DSC_0042.jpg")]
+    public void TheKnownPrefixes_StayStamps_InAViewThatMixesCameras(string name) =>
+        Assert.True(FileNameStamp.IsJustAStamp(name, camerasMixed: true), name);
+
+    [Theory]
+    [InlineData(new[] { "SAM_0001.jpg", "IMG_0002.jpg" }, true)]
+    [InlineData(new[] { "SAM_0001.jpg", "CIMG0002.jpg" }, true)]
+    [InlineData(new[] { "DSCN0001.jpg", "DSCF0002.jpg" }, true)]
+    [InlineData(new[] { "SAM_0001.jpg", "sam_0002.jpg", "beach.jpg", "2026-11-14 18.36.12.jpg" }, false)] // one prefix, any case
+    [InlineData(new[] { "IMG_0001.jpg" }, false)]
+    [InlineData(new[] { "beach.jpg", "Holiday SAM_0001.jpg" }, false)] // a prefix only where a name starts
+    [InlineData(new string[0], false)]
+    public void CamerasAreMixed_WhenTwoOrMorePrefixesAreThere(string[] names, bool mixed) =>
+        Assert.Equal(mixed, FileNameStamp.CameraPrefixesMixed(names));
+
+    [Theory]
+    [InlineData("SAM_0042.JPG", "SAM")]
+    [InlineData("cimg0042.jpg", "CIMG")]
+    [InlineData("IMG-20261114-WA0001.jpg", "IMG")]
+    [InlineData("beach.jpg", null)]
+    [InlineData("_MG_0042.JPG", null)]
+    public void CameraPrefixOf_IsTheNamesFirstWord_WhenItsACamerasPrefix(string name, string? prefix) =>
+        Assert.Equal(prefix, FileNameStamp.CameraPrefixOf(name));
 }

@@ -19,36 +19,122 @@ public static partial class FileNameStamp
         "RPReplay",
     };
 
-    // Words a camera puts after a stamp or a counter (PXL_….MP / .NIGHT / .PORTRAIT, …_BURST001_COVER, WIN_…_Pro, "… at
-    // 6.36.12 PM"): boilerplate only in a name that has digits; in a name without any ("Portrait.jpg", "Night.jpg") they're
-    // a name.
+    // Words a camera puts after a stamp (PXL_….MP / .NIGHT / .PORTRAIT, …_BURST001_COVER, WIN_…_Pro, "… at 6.36.12 PM"):
+    // boilerplate only in a name with a date stamp or a camera's word; after a bare counter ("Final 2.jpg") or alone
+    // ("Portrait.jpg") they're a name (0.9.4 item 6).
     private static readonly HashSet<string> AfterAStamp = new(StringComparer.OrdinalIgnoreCase)
     {
         "MP", "NIGHT", "PORTRAIT", "COVER", "BURST", "HDR", "RAW", "Final", "Pro", "at", "AM", "PM",
     };
 
+    // Cameras' prefixes that are a stamp only in a view that doesn't mix cameras' prefixes (Paul, 2026-11-28): Samsung's,
+    // Casio's, HTC's, and PICT.
+    private static readonly HashSet<string> PrefixesUnlessMixed = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SAM", "CIMG", "IMAG", "PICT",
+    };
+
+    // The prefixes a view mixes when its files carry two or more of them.
+    private static readonly HashSet<string> CameraPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "IMG", "PXL", "DSC", "DSCN", "DSCF", "SAM", "CIMG", "IMAG", "PICT",
+    };
+
+    // A date written with a month's name ("Jun 12, 2025, 06_13_09 PM"), and a weekday's name in one.
+    private static readonly HashSet<string> Months = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Jan", "January", "Feb", "February", "Mar", "March", "Apr", "April", "May", "Jun", "June", "Jul", "July", "Aug",
+        "August", "Sep", "Sept", "September", "Oct", "October", "Nov", "November", "Dec", "December",
+    };
+
+    private static readonly HashSet<string> Weekdays = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Mon", "Monday", "Tue", "Tues", "Tuesday", "Wed", "Wednesday", "Thu", "Thur", "Thurs", "Thursday", "Fri", "Friday",
+        "Sat", "Saturday", "Sun", "Sunday",
+    };
+
     /// <summary>
     /// True when nothing is left of <paramref name="fileName"/> but boilerplate: its extension gone, every run of letters
-    /// in it is a camera's word (<see cref="Boilerplate"/>; <see cref="AfterAStamp"/> only in a name with a stamp or a
-    /// counter), or a single Latin letter beside a digit, or one separator from one (the T of an ISO stamp, the E of an
-    /// iPhone edit, DJI's _D); digits (the
-    /// stamp, a counter, in any script's digits) and separators say nothing, nor do a counter's brackets and tilde. Anything
-    /// else (🎂, ★★★, #, with a counter or a year or without) says something: a name (review rounds 13–14).
+    /// in it is a camera's word (<see cref="Boilerplate"/>; <see cref="AfterAStamp"/> only in a name with a date stamp or
+    /// a camera's word), a month's or weekday's name in a date written with one, or a single Latin letter beside a digit, or
+    /// one separator from one (the T of an ISO stamp, the E of an iPhone edit, DJI's _D); digits (the stamp, a counter, in
+    /// any script's digits) and separators say nothing, nor do a counter's brackets and tilde. Anything else (🎂, ★★★, #,
+    /// with a counter or a year or without) says something: a name.
     /// </summary>
-    public static bool IsJustAStamp(string fileName)
+    /// <param name="fileName">The file's name.</param>
+    /// <param name="camerasMixed">The view mixes cameras' prefixes (<see cref="CameraPrefixesMixed"/>): SAM_, CIMG, IMAG
+    /// and PICT are names then.</param>
+    public static bool IsJustAStamp(string fileName, bool camerasMixed = false)
     {
         var name = Path.GetFileNameWithoutExtension(fileName ?? "");
         if (name.Any(c => !char.IsLetter(c) && !char.IsDigit(c) && !IsSeparator(c) && c is not ('(' or ')' or '~')))
             return false;
-        var hasDigits = name.Any(char.IsDigit);
-        foreach (Match run in Letters().Matches(name))
+        bool IsCameras(string word) => Boilerplate.Contains(word) || (!camerasMixed && PrefixesUnlessMixed.Contains(word));
+        var runs = Letters().Matches(name);
+        var monthDate = HasAYear(name) && runs.Any(r => Months.Contains(r.Value) && BesideADay(name, r.Index, r.Length));
+        var stamped = monthDate || HasADateStamp(name) || runs.Any(r => IsCameras(r.Value));
+        foreach (Match run in runs)
         {
             var word = run.Value;
             if (word.Length == 1 && char.IsAsciiLetter(word[0]) && BesideADigit(name, run.Index))
                 continue;
-            if (!Boilerplate.Contains(word) && !(hasDigits && AfterAStamp.Contains(word)))
-                return false;
+            if (IsCameras(word) || (stamped && AfterAStamp.Contains(word)))
+                continue;
+            if (monthDate && (Weekdays.Contains(word) || (Months.Contains(word) && BesideADay(name, run.Index, run.Length))))
+                continue;
+            return false;
         }
+        return true;
+    }
+
+    /// <summary>The camera's prefix a file's name starts with (IMG, PXL, DSC, SAM, CIMG, …), in capitals; or null.</summary>
+    public static string? CameraPrefixOf(string fileName)
+    {
+        var first = Letters().Match(fileName ?? "");
+        return first.Success && first.Index == 0 && CameraPrefixes.Contains(first.Value) ? first.Value.ToUpperInvariant() : null;
+    }
+
+    /// <summary>Whether the names carry two or more cameras' prefixes: a view that mixes cameras.</summary>
+    public static bool CameraPrefixesMixed(IEnumerable<string> fileNames)
+    {
+        string? seen = null;
+        foreach (var name in fileNames)
+        {
+            if (CameraPrefixOf(name) is not { } prefix)
+                continue;
+            if (seen is not null && seen != prefix)
+                return true;
+            seen = prefix;
+        }
+        return false;
+    }
+
+    // A date and time as a camera writes them: a run of six digits or more (20261114, 183612), or three runs (2026-11-14).
+    private static bool HasADateStamp(string name)
+    {
+        var runs = Digits().Matches(name);
+        return runs.Count >= 3 || runs.Any(r => r.Length >= 6);
+    }
+
+    // A year: a run of exactly four digits.
+    private static bool HasAYear(string name) => Digits().Matches(name).Any(r => r.Length == 4);
+
+    // A day's number (one or two digits) one or two separators from the word, either side ("Jun 12", "12 June").
+    private static bool BesideADay(string name, int at, int length)
+    {
+        foreach (Match day in Digits().Matches(name))
+            if (day.Length <= 2 && (Gap(name, at + length, day.Index) || Gap(name, day.Index + day.Length, at)))
+                return true;
+        return false;
+    }
+
+    private static bool Gap(string name, int from, int to)
+    {
+        if (to - from is not (1 or 2))
+            return false;
+        for (var i = from; i < to; i++)
+            if (!IsSeparator(name[i]))
+                return false;
         return true;
     }
 
@@ -65,10 +151,13 @@ public static partial class FileNameStamp
         return IsSeparator(name[i]) && next >= 0 && next < name.Length && char.IsDigit(name[next]);
     }
 
-    // _, -, . and any space: the narrow no-break one macOS 13 puts before a 12-hour time's AM or PM, a no-break space
-    // (review round 15, R F-1: read as "something else", every Mac screenshot had a name line).
-    private static bool IsSeparator(char c) => c is '_' or '-' or '.' || char.IsWhiteSpace(c);
+    // _, -, ., a comma ("Jun 12, 2025") and any space: the narrow no-break one macOS 13 puts before a 12-hour time's AM or
+    // PM, a no-break space (review round 15, R F-1: read as "something else", every Mac screenshot had a name line).
+    private static bool IsSeparator(char c) => c is '_' or '-' or '.' or ',' || char.IsWhiteSpace(c);
 
     [GeneratedRegex(@"\p{L}+")]
     private static partial Regex Letters();
+
+    [GeneratedRegex(@"\p{Nd}+")]
+    private static partial Regex Digits();
 }

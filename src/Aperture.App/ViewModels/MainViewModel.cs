@@ -164,6 +164,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CutShownFileCommand = new RelayCommand<TileVm>(t => PutFilesOnClipboard(OnDisk(t), cut: true));
         OpenContainingFolderCommand = new RelayCommand<TileVm>(OpenContainingFolder);
         OpenFolderLocationCommand = new RelayCommand<FolderNodeVm>(OpenFolderLocation);
+        OpenFolderInExplorerCommand = new RelayCommand<FolderNodeVm>(node => ShowFolder(node, inside: true));
         CyclePreviewCommand = new RelayCommand(CyclePreview);
         ClosePreviewCommand = new RelayCommand(() => PreviewMode = PreviewMode.Off);
         RemovePreviewTagCommand = new RelayCommand<string>(RemovePreviewTag);
@@ -1198,6 +1199,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
         catch { }
     };
+
+    /// <summary>A folder's "Open in File Explorer" in the folder list (0.9.4 item 4): the folder itself.</summary>
+    public ICommand OpenFolderInExplorerCommand { get; }
+
+    /// <summary>
+    /// Opens File Explorer on a folder itself. Settable for tests. A drive's root ("D:\") goes unquoted: Windows reads a
+    /// quote after a backslash as part of the name.
+    /// </summary>
+    internal Action<string> OpenInExplorer { get; set; } = path =>
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", path.Contains(' ') ? $"\"{path}\"" : path) { UseShellExecute = true }); }
+        catch { }
+    };
     public ICommand CyclePreviewCommand { get; }
     public ICommand ClosePreviewCommand { get; }
     public ICommand RemovePreviewTagCommand { get; }
@@ -1236,14 +1250,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ShowInExplorer(FileMoves.WithoutPrefix(path)); // the shell refuses a path with \\?\ on it (review round 26, D-2)
     }
 
+    private void OpenFolderLocation(FolderNodeVm? node) => ShowFolder(node, inside: false);
+
     // Whether it's there is read off the UI thread: a folder on a share gone away can take a while to say (test-plan
-    // review nit 4). Gone: nothing, as for a file.
-    private async void OpenFolderLocation(FolderNodeVm? node)
+    // review nit 4). Gone: nothing, as for a file. Inside: the folder itself; else its parent, with it selected.
+    private async void ShowFolder(FolderNodeVm? node, bool inside)
     {
         if (node is null || string.IsNullOrEmpty(node.FullPath))
             return;
         var path = node.FullPath;
-        if (await Task.Run(() => FolderIsThere(path)) && !_closing)
+        if (!await Task.Run(() => FolderIsThere(path)) || _closing)
+            return;
+        if (inside)
+            OpenInExplorer(FileMoves.WithoutPrefix(path));
+        else
             ShowInExplorer(FileMoves.WithoutPrefix(path));
     }
 
@@ -2991,6 +3011,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         // Only date sorts get collapsible date sections; other sorts flatten to a global list.
         var useSections = input.GroupByDate && input.Sort.Grouped && media.Count > 0;
+        var camerasMixed = FileNameStamp.CameraPrefixesMixed(media.Select(r => r.Item.FileName));
+        var plain = new TileLook(camerasMixed);
+        Func<LibraryRow, TileLook> look = _ => plain;
         var sections = new Dictionary<long, SectionVm>();
         List<TileVm> tiles;
         BucketMode? mode = null;
@@ -2999,12 +3022,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             groupings = DateGroupings.Of(media.Select(r => r.Item.BestDate).ToList());
             mode = groupings.ChooseMode(input.TilesPerRow);
-            tiles = BuildSectionedPure(media, input.Format, input.Sort.Levels, Ann, input.Toggles.For(mode.Value), sections, input.Pool, mode.Value);
+            tiles = BuildSectionedPure(media, input.Format, input.Sort.Levels, Ann, look, input.Toggles.For(mode.Value), sections, input.Pool, mode.Value);
         }
         else
         {
             LibrarySorter.Sort(media, input.Sort.Levels);
-            tiles = media.Select(r => GetOrReuseTile(input.Pool, r, input.Format, Ann(r))).ToList();
+            tiles = media.Select(r => GetOrReuseTile(input.Pool, r, input.Format, Ann(r), look(r))).ToList();
         }
 
         return new ViewBuild(tiles, [.. tiles.Cast<IGridItem>()], useSections, sections, mode, groupings,
@@ -3281,10 +3304,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// blank; the mtime guard means a re-indexed (edited) file still gets a fresh tile. Safe off-thread:
     /// only reads the captured pool snapshot and constructs new tiles (which decode lazily on the UI thread).
     /// </summary>
-    private TileVm GetOrReuseTile(IReadOnlyDictionary<long, TileVm> pool, LibraryRow r, string format, Annotation ann)
-        => pool.TryGetValue(r.Item.Id, out var existing) && existing.Row.Item.MTimeUtc == r.Item.MTimeUtc
+    private TileVm GetOrReuseTile(IReadOnlyDictionary<long, TileVm> pool, LibraryRow r, string format, Annotation ann, TileLook look)
+        => pool.TryGetValue(r.Item.Id, out var existing) && existing.Row.Item.MTimeUtc == r.Item.MTimeUtc && existing.Look == look
             ? existing
-            : new TileVm(r, Thumbnails, format, ann);
+            : new TileVm(r, Thumbnails, format, ann, look);
 
     /// <summary>
     /// Pure sectioned build, grouped by <paramref name="mode"/>: creates fresh <see cref="SectionVm"/>s (safe to build off
@@ -3293,7 +3316,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private List<TileVm> BuildSectionedPure(
         List<LibraryRow> rows, string format, IReadOnlyList<Aperture.Core.Settings.SortLevel> levels,
-        Func<LibraryRow, Annotation> ann, IReadOnlyDictionary<long, bool> toggles,
+        Func<LibraryRow, Annotation> ann, Func<LibraryRow, TileLook> look, IReadOnlyDictionary<long, bool> toggles,
         Dictionary<long, SectionVm> sections, Dictionary<long, TileVm> pool, BucketMode mode)
     {
         var bucketByItem = new Dictionary<long, DateBucket>(rows.Count);
@@ -3320,7 +3343,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             // Record membership; tile.Section is assigned on the UI thread in ApplyView so a
             // tile shared with a concurrent build is never written off-thread (see _tilePool).
-            var tile = GetOrReuseTile(pool, r, format, ann(r));
+            var tile = GetOrReuseTile(pool, r, format, ann(r), look(r));
             section.Members.Add(tile);
             tiles.Add(tile);
         }

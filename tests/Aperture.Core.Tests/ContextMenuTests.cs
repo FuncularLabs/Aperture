@@ -80,7 +80,7 @@ public class ContextMenuTests
     }
 
     [Fact]
-    public void ATopLevelFolder_HasOpenContainingFolderFirst_ThenItsOwnItems()
+    public void ATopLevelFolder_HasOpenContainingFolderFirst_ThenOpenInFileExplorer_ThenItsOwnItems()
     {
         Sta.Run(() =>
         {
@@ -89,7 +89,8 @@ public class ContextMenuTests
             var headers = VisibleHeaders(menu);
 
             Assert.Equal("Open containing folder", headers[0]);
-            Assert.Equal("—", headers[1]);
+            Assert.Equal("Open in File Explorer", headers[1]); // 0.9.4 item 4
+            Assert.Equal("—", headers[2]);
             Assert.Contains("Include subfolders", headers);
             Assert.Contains("Rename", headers);
             Assert.Contains("Remove folder", headers);
@@ -97,6 +98,9 @@ public class ContextMenuTests
             var open = (MenuItem)menu.Items[0];
             Assert.Equal("Data.OpenFolderLocationCommand", PathOf(open, MenuItem.CommandProperty));
             Assert.Same(menu.DataContext, open.CommandParameter); // the folder the menu was opened on
+            var inside = (MenuItem)menu.Items[1];
+            Assert.Equal("Data.OpenFolderInExplorerCommand", PathOf(inside, MenuItem.CommandProperty));
+            Assert.Same(menu.DataContext, inside.CommandParameter);
             Assert.Equal(Visibility.Visible, menu.Visibility);
             window.Close();
         });
@@ -111,7 +115,7 @@ public class ContextMenuTests
             var (_, menu) = FolderRow(window, Node(isRoot: false));
 
             Assert.Equal(Visibility.Visible, menu.Visibility);
-            Assert.Equal(["Open containing folder"], VisibleHeaders(menu));
+            Assert.Equal(["Open containing folder", "Open in File Explorer"], VisibleHeaders(menu));
             window.Close();
         });
     }

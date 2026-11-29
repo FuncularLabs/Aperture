@@ -1015,6 +1015,11 @@
                                             <MenuItem Header="Open containing folder"
                                                       Command="{Binding Data.OpenFolderLocationCommand, Source={StaticResource Vm}}"
                                                       CommandParameter="{Binding}" />
+                                            <MenuItem Header="Open in File Explorer"
+                                                      Command="{Binding Data.OpenFolderInExplorerCommand, Source={StaticResource Vm}}"
+                                                      CommandParameter="{Binding}">
+                                                <MenuItem.Icon><Image Source="{StaticResource OpenFolderIcon}" Width="16" Height="16" /></MenuItem.Icon>
+                                            </MenuItem>
                                             <Separator Visibility="{Binding IsRoot, Converter={StaticResource BoolToVis}}" />
                                             <MenuItem Header="Pause indexing"
                                                       Visibility="{Binding Root.IsIndexing, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"

@@ -7,12 +7,22 @@ using Aperture.Core.Models;
 namespace Aperture.App.ViewModels;
 
 /// <summary>
+/// What a view gives each of its tiles beyond its row: whether the view mixes cameras' prefixes (0.9.4 item 6), and, while
+/// Show everything inside is on, the folder its caption names in place of the top-level folder, with its full path (item 10).
+/// </summary>
+public sealed record TileLook(bool CamerasMixed = false, string? FolderLabel = null, string? FolderPath = null)
+{
+    public static readonly TileLook Plain = new();
+}
+
+/// <summary>
 /// One tile in the grid. The thumbnail loads lazily the first time the binding
 /// reads <see cref="Thumbnail"/> — i.e. when the tile is realized — so only
 /// on-screen tiles ever trigger a decode. No reliance on container lifecycle
 /// events, which virtualization fires unreliably.
 /// </summary>
-public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string captionFormat, Annotation annotation)
+public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string captionFormat, Annotation annotation,
+    TileLook? look = null)
     : ObservableObject, IGridItem
 {
     private readonly ThumbnailService _thumbnails = thumbnails;
@@ -23,6 +33,9 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
     private Annotation _annotation = annotation;
 
     public LibraryRow Row { get; } = row;
+
+    /// <summary>What the view this tile was made for gives it (<see cref="TileLook"/>).</summary>
+    public TileLook Look { get; } = look ?? TileLook.Plain;
     public MediaItem Item => Row.Item;
     public Annotation Annotation => _annotation;
 
@@ -90,7 +103,8 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
     /// grid gives every tile the line when any has one (TilesShowNames).
     /// </summary>
     public string NameLine => _nameLine ??=
-        FileNameStamp.IsJustAStamp(FileName) || Caption.Contains(FileName, StringComparison.OrdinalIgnoreCase) ? "" : FileName;
+        FileNameStamp.IsJustAStamp(FileName, Look.CamerasMixed) || Caption.Contains(FileName, StringComparison.OrdinalIgnoreCase)
+            ? "" : FileName;
 
     /// <summary>
     /// Caption rendered from the user's tokenized format string. One that can't be formed (a format .NET can't read,
@@ -105,7 +119,7 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
         {
             try
             {
-                return CaptionFormatter.Format(_captionFormat, Item, Row.RootAlias);
+                return CaptionFormatter.Format(_captionFormat, Item, Look.FolderLabel ?? Row.RootAlias);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
@@ -113,6 +127,9 @@ public sealed class TileVm(LibraryRow row, ThumbnailService thumbnails, string c
             }
         }
     }
+
+    /// <summary>The caption's own tooltip: the full path of the folder it names, while it names the file's own; else none.</summary>
+    public string? CaptionToolTip => Look.FolderPath;
 
     public string Tooltip
     {
