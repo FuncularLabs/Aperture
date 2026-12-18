@@ -671,6 +671,99 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
+    public async Task ABusyPermanentDelete_ClearsTagsAndNotesOnceTheLibraryIsFree_AndALaterFileDoesNotInheritThem()
+    {
+        // C-094-3: a permanent delete that waits out a busy library still takes the tags and notes, once the rows go.
+        // A file indexed at that path afterwards does not inherit them.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        var path = f.Photos.Combine("a.jpg");
+        f.Library.SaveAnnotation(path, ["beach"], "a note");
+        f.Library.SaveAnnotation(f.Photos.Combine("b.jpg"), ["keep"], "stays");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        using (HoldTheLibrary(f.Library))
+        {
+            var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            Assert.False(result.RowsRemoved);
+            Assert.Equal(["beach"], f.Library.GetAnnotation(path).Tags);
+        }
+
+        Assert.True(Eventually(() => f.Library.GetAnnotation(path).IsEmpty), "the tags stayed");
+        Assert.Equal(["keep"], f.Library.GetAnnotation(f.Photos.Combine("b.jpg")).Tags);
+        Assert.Equal("stays", f.Library.GetAnnotation(f.Photos.Combine("b.jpg")).Note);
+
+        TestImages.Write(path, 32, 24);
+        f.Library.IndexRoot(f.Root);
+        Assert.True(DbRows.Has(f.Library, "a.jpg"));
+        Assert.True(f.Library.GetAnnotation(path).IsEmpty);
+    }
+
+    [Fact]
+    public async Task ALockDuringAnnotationCleanup_DefersTheClear_WithoutCorruptingTheLibrary()
+    {
+        // The clear runs on the retry that removed the rows. A lock there backs off onto the next pass; the delete the
+        // window already finished does not throw, and the library stays intact.
+        using var f = new Fixture("a.jpg");
+        var path = f.Photos.Combine("a.jpg");
+        f.Library.SaveAnnotation(path, ["beach"], "a note");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        using var aboutToForget = new ManualResetEventSlim();
+        using var releaseCallback = new ManualResetEventSlim();
+        var forgets = 0;
+        f.Library.BeforeForgettingAnnotations = () =>
+        {
+            if (Interlocked.Increment(ref forgets) == 1)
+            {
+                aboutToForget.Set();
+                releaseCallback.Wait(TimeSpan.FromSeconds(10));
+            }
+        };
+        using (HoldTheLibrary(f.Library))
+        {
+            var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            Assert.False(result.RowsRemoved);
+        }
+
+        Assert.True(aboutToForget.Wait(TimeSpan.FromSeconds(20)), "the clear never started");
+        Assert.False(DbRows.Has(f.Library, "a.jpg"));
+        Assert.Equal(["beach"], f.Library.GetAnnotation(path).Tags);
+        using (HoldTheLibrary(f.Library))
+        {
+            releaseCallback.Set();
+            Assert.True(Eventually(() => Volatile.Read(ref forgets) >= 2), "the clear did not back off");
+            Assert.Equal(["beach"], f.Library.GetAnnotation(path).Tags);
+            Assert.Equal("a note", f.Library.GetAnnotation(path).Note);
+        }
+
+        Assert.True(Eventually(() => f.Library.GetAnnotation(path).IsEmpty), "the tags stayed");
+        using var conn = f.Library.Database.OpenMetadata();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA integrity_check;";
+        Assert.Equal("ok", cmd.ExecuteScalar() as string);
+    }
+
+    [Fact]
+    public async Task ABusyRecycle_KeepsTheDeletedFilesTagsAndNotes()
+    {
+        // The neighbour: a recycle that waits out a busy library leaves the tags and notes for a restore.
+        using var f = new Fixture("a.jpg");
+        var path = f.Photos.Combine("a.jpg");
+        f.Library.SaveAnnotation(path, ["beach"], "a note");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        using (HoldTheLibrary(f.Library))
+        {
+            var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: false, new FakeShell(), IntPtr.Zero);
+            Assert.False(result.RowsRemoved);
+        }
+
+        Assert.True(Eventually(() => !DbRows.Has(f.Library, "a.jpg")), "the row stayed");
+        Assert.Equal(["beach"], f.Library.GetAnnotation(path).Tags);
+        Assert.Equal("a note", f.Library.GetAnnotation(path).Note);
+    }
+
+    [Fact]
     public async Task AFileBackOnDisk_KeepsItsRow()
     {
         // Restored from the Recycle Bin before the library was free: its row is its own again, and stays.
