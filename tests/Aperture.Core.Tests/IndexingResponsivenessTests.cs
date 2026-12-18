@@ -942,13 +942,13 @@ public class IndexingResponsivenessTests
                 inner.Report(value);
                 return;
             }
-            using var release = new ManualResetEventSlim();
-            window.BeginInvoke(() => release.Wait(TimeSpan.FromSeconds(5)));
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.BeginInvoke(() => release.Task.Wait(TimeSpan.FromSeconds(5)));
             inner.Report(value);
             _ = Task.Run(async () =>
             {
                 await Task.Delay(300); // the run returns at once after its last report: its end is queued by then
-                release.Set();
+                release.TrySetResult();
             });
         }
     }
