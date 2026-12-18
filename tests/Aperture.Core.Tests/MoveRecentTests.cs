@@ -798,6 +798,40 @@ public class MoveRecentTests
     }
 
     [Fact]
+    public void AShareThatDropsMidMove_OnlyTheFilesThatFoundItGone_AreTriedOnceMore()
+    {
+        // C-094-5: the first file moves before the share drops, the second finds it gone. Once the share answers again,
+        // only the second is tried once more: three tries in all, not four.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            var shared = f.Outside.Combine("Shared");
+            Directory.CreateDirectory(shared);
+            f.Remember(shared);
+            var calls = 0;
+            f.Library.MovingFile = _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 2)
+                    Directory.Move(shared, shared + " (away)"); // the share drops after the first file
+            };
+            f.Vm.LookAtFolder = folder =>
+            {
+                if (Directory.Exists(shared + " (away)"))
+                    Directory.Move(shared + " (away)", shared); // and answers again by the look after the move
+                return FolderLook.Of(folder);
+            };
+            f.Select("a.jpg", "b.jpg");
+
+            f.MoveToRecent(shared, "a.jpg");
+
+            Assert.Empty(f.Summaries);
+            Assert.Equal(3, calls); // the file that moved is not tried again
+            Assert.True(File.Exists(Path.Combine(shared, "a.jpg")));
+            Assert.True(File.Exists(Path.Combine(shared, "b.jpg")));
+        });
+    }
+
+    [Fact]
     public void AShareThatDropsMidMove_TheFilesStillFindingItGone_AreSaidCouldntBeReached_OnceTried()
     {
         Sta.Run(() =>

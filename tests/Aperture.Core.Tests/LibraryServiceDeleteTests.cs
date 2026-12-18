@@ -86,7 +86,7 @@ public class LibraryServiceDeleteTests
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = "INSERT INTO annotations (path, tags, note, updated_ticks) VALUES (@p, '[\"old\"]', '', 1);";
-            cmd.Parameters.AddWithValue("@p", @"\?\" + f.Photos.Combine("d.jpg"));
+            cmd.Parameters.AddWithValue("@p", @"\\?\" + f.Photos.Combine("d.jpg"));
             cmd.ExecuteNonQuery();
         }
         var shell = new FakeShell();
