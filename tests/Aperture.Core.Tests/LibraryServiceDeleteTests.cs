@@ -764,6 +764,136 @@ public class LibraryServiceDeleteTests
     }
 
     [Fact]
+    public async Task APermanentDelete_WhoseRowsCommit_ClearsTagsOnceABusyAnnotationWriteIsFree_AndLeavesAnotherFiles()
+    {
+        // The rows commit, then the tag clear finds the library busy: the tags are still owed, and go once it is free.
+        // Another file's tags stay, and a file put back at the path after the clear does not inherit them.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        var path = f.Photos.Combine("a.jpg");
+        f.Library.SaveAnnotation(path, ["beach"], "a note");
+        f.Library.SaveAnnotation(f.Photos.Combine("b.jpg"), ["keep"], "stays");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var told = 0;
+        f.Library.DeletedRowsSettled += (_, _) =>
+        {
+            if (f.Library.GetAnnotation(path).IsEmpty)
+                Interlocked.Increment(ref told);
+        };
+        IDisposable? hold = null;
+        var takes = 0;
+        try
+        {
+            // The first clear finds the library busy. A later try must not take that lock again, or the tags never go.
+            f.Library.BeforeForgettingAnnotations = () =>
+            {
+                if (Interlocked.Increment(ref takes) == 1)
+                    hold = HoldTheLibrary(f.Library);
+            };
+
+            var result = await f.Library.DeleteFilesAsync([f.Request("a.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+
+            Assert.True(result.RowsRemoved);
+            Assert.False(DbRows.Has(f.Library, "a.jpg"));
+            Assert.NotNull(hold);
+            Assert.Equal(["beach"], f.Library.GetAnnotation(path).Tags);
+            Assert.Equal("a note", f.Library.GetAnnotation(path).Note);
+            hold.Dispose();
+            hold = null;
+
+            Assert.True(Eventually(() => f.Library.GetAnnotation(path).IsEmpty && Volatile.Read(ref told) > 0),
+                "the tags stayed");
+            Assert.Equal(["keep"], f.Library.GetAnnotation(f.Photos.Combine("b.jpg")).Tags);
+            Assert.Equal("stays", f.Library.GetAnnotation(f.Photos.Combine("b.jpg")).Note);
+            TestImages.Write(path, 32, 24);
+            f.Library.IndexRoot(f.Root);
+            Assert.True(DbRows.Has(f.Library, "a.jpg"));
+            Assert.True(f.Library.GetAnnotation(path).IsEmpty);
+        }
+        finally
+        {
+            hold?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ADeferredClear_KeepsAReplacementFilesTags_SaysWhenTheClearHasSettled_AndStillClearsOneThatStaysGone()
+    {
+        // The clear runs after the delete has returned. A file back at that path, with tags saved before the clear
+        // lands, keeps them, and the library says so then. A file that is still gone loses its tags in that same clear.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        var path = f.Photos.Combine("a.jpg");
+        var other = f.Photos.Combine("b.jpg");
+        f.Library.SaveAnnotation(path, ["beach"], "old");
+        f.Library.SaveAnnotation(other, ["beach"], "old");
+        f.Library.DeleteBusyTimeout = TimeSpan.FromMilliseconds(200);
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(100);
+        var sawFresh = 0;
+        f.Library.DeletedRowsSettled += (_, _) =>
+        {
+            var tags = f.Library.GetAnnotation(path).Tags;
+            if (tags.Count == 1 && tags[0] == "fresh")
+                Interlocked.Increment(ref sawFresh);
+        };
+        var restores = 0;
+        f.Library.BeforeForgettingAnnotations = () =>
+        {
+            if (Interlocked.Increment(ref restores) != 1)
+                return;
+            TestImages.Write(path, 32, 24);
+            f.Library.SaveAnnotation(path, ["fresh"], "new");
+            f.Library.IndexRoot(f.Root);
+        };
+        using (HoldTheLibrary(f.Library))
+        {
+            var result = await f.Library.DeleteFilesAsync(
+                [f.Request("a.jpg"), f.Request("b.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+            Assert.False(result.RowsRemoved);
+        }
+
+        Assert.True(Eventually(() => Volatile.Read(ref sawFresh) > 0), "the view was not told once the clear had settled");
+        Assert.Equal(["fresh"], f.Library.GetAnnotation(path).Tags);
+        Assert.Equal("new", f.Library.GetAnnotation(path).Note);
+        Assert.True(f.Library.GetAnnotation(other).IsEmpty);
+        Assert.True(DbRows.Has(f.Library, "a.jpg"));
+        Assert.False(DbRows.Has(f.Library, "b.jpg"));
+    }
+
+    [Fact]
+    public async Task AClearBeforeReturn_KeepsAFileThatIsBack_AndStillClearsOneThatStaysGone()
+    {
+        // The same clear, when it runs before the delete returns: a file back at the path keeps the tags just saved
+        // for it, and the one that is still gone loses them. A clear that went through is not tried again.
+        using var f = new Fixture("a.jpg", "b.jpg");
+        var path = f.Photos.Combine("a.jpg");
+        var other = f.Photos.Combine("b.jpg");
+        f.Library.SaveAnnotation(path, ["beach"], "old");
+        f.Library.SaveAnnotation(other, ["beach"], "old");
+        f.Library.DeleteRetryDelay = TimeSpan.FromMilliseconds(50);
+        var clears = 0;
+        f.Library.BeforeForgettingAnnotations = () =>
+        {
+            Interlocked.Increment(ref clears);
+            if (!File.Exists(path))
+            {
+                TestImages.Write(path, 32, 24);
+                f.Library.SaveAnnotation(path, ["fresh"], "new");
+            }
+        };
+
+        var result = await f.Library.DeleteFilesAsync(
+            [f.Request("a.jpg"), f.Request("b.jpg")], permanent: true, new FakeShell(), IntPtr.Zero);
+
+        Assert.True(result.RowsRemoved);
+        Assert.Equal(["fresh"], f.Library.GetAnnotation(path).Tags);
+        Assert.Equal("new", f.Library.GetAnnotation(path).Note);
+        Assert.True(f.Library.GetAnnotation(other).IsEmpty);
+        Assert.Equal(1, Volatile.Read(ref clears));
+        Thread.Sleep(400); // a clear that went through is not tried again
+        Assert.Equal(1, Volatile.Read(ref clears));
+    }
+
+    [Fact]
     public async Task AFileBackOnDisk_KeepsItsRow()
     {
         // Restored from the Recycle Bin before the library was free: its row is its own again, and stays.
