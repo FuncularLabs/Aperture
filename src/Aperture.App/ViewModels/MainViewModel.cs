@@ -3971,14 +3971,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     internal void DeletedRowsSettledForTests(IReadOnlyList<long> rootIds) => OnDeletedRowsSettled(null, rootIds);
 
-    // Rows a delete kept out (the library busy, or failing to remove them) have gone, or their files are back or out of
-    // reach (on a pool thread; perhaps more than once for one delete): the folders' rows and counts read again.
+    // Rows a delete kept out have settled, or a permanent delete has finished with their tags (on a pool thread;
+    // perhaps more than once): the folders' rows, counts and tags read again.
     private void OnDeletedRowsSettled(object? sender, IReadOnlyList<long> rootIds)
     {
         if (_closing)
             return;
         RunOnUi(() =>
         {
+            if (_closing)
+                return;
+            LoadAnnotations();
+            // A rebuild reuses the tile it already has, so the tags have to be written onto it here.
+            foreach (var tile in _mediaTiles)
+            {
+                var ann = AnnotationFor(tile.Row);
+                if (tile.Annotation.Note != ann.Note || !tile.Annotation.Tags.SequenceEqual(ann.Tags))
+                    tile.UpdateAnnotation(ann);
+            }
             foreach (var rootId in rootIds)
                 RequestRefresh(rows: true, tree: true, countRoot: rootId);
         });

@@ -27,8 +27,8 @@ public static partial class FileNameStamp
         "MP", "NIGHT", "PORTRAIT", "COVER", "BURST", "HDR", "RAW", "Final", "Pro", "at", "AM", "PM",
     };
 
-    // Cameras' prefixes that are a stamp only in a view that doesn't mix cameras' prefixes (Paul, 2026-11-28): Samsung's,
-    // Casio's, HTC's, and PICT.
+    // Cameras' prefixes that are a stamp only in a view that doesn't mix cameras, and only with a counter of two digits
+    // or more (SAM_0001, CIMG42). One digit (Sam1, Sam_2, Pict-1) is a name. Samsung's, Casio's, HTC's, and PICT.
     private static readonly HashSet<string> PrefixesUnlessMixed = new(StringComparer.OrdinalIgnoreCase)
     {
         "SAM", "CIMG", "IMAG", "PICT",
@@ -63,14 +63,15 @@ public static partial class FileNameStamp
     /// </summary>
     /// <param name="fileName">The file's name.</param>
     /// <param name="camerasMixed">The view mixes cameras' prefixes (<see cref="CameraPrefixesMixed"/>): SAM_, CIMG, IMAG
-    /// and PICT are names then.</param>
+    /// and PICT are names then. They are names, mixed or not, when only one digit follows.</param>
     public static bool IsJustAStamp(string fileName, bool camerasMixed = false)
     {
         var name = Path.GetFileNameWithoutExtension(fileName ?? "");
         if (name.Any(c => !char.IsLetter(c) && !char.IsDigit(c) && !IsSeparator(c) && c is not ('(' or ')' or '~')))
             return false;
         bool IsCameras(Match run) =>
-            Boilerplate.Contains(run.Value) || (!camerasMixed && PrefixesUnlessMixed.Contains(run.Value) && IsAPrefix(name, run));
+            Boilerplate.Contains(run.Value)
+            || (!camerasMixed && PrefixesUnlessMixed.Contains(run.Value) && IsAPrefix(name, run) && HasMultiDigitCounter(name, run));
         var runs = Letters().Matches(name);
         var monthDate = HasAYear(name) && runs.Any(r => Months.Contains(r.Value) && BesideADay(name, r.Index, r.Length));
         var stamped = monthDate || HasADateStamp(name) || runs.Any(IsCameras);
@@ -101,6 +102,23 @@ public static partial class FileNameStamp
     {
         var after = run.Index + run.Length;
         return run.Index == 0 && after < name.Length && (name[after] is '_' or '-' || char.IsDigit(name[after]));
+    }
+
+    // Two digits or more, right after the prefix or one "_" or "-" from it. One digit is a name (Sam1, Sam-2).
+    private static bool HasMultiDigitCounter(string name, Match run)
+    {
+        var i = run.Index + run.Length;
+        if (i < name.Length && name[i] is '_' or '-')
+            i++;
+        var digits = 0;
+        while (i < name.Length && char.IsDigit(name[i]))
+        {
+            digits++;
+            if (digits >= 2)
+                return true;
+            i++;
+        }
+        return false;
     }
 
     /// <summary>Whether the names carry two or more cameras' prefixes: a view that mixes cameras.</summary>

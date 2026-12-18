@@ -596,10 +596,10 @@ public sealed class LibraryService : IDisposable
                             // deleted files is kept out; RemoveRows reads each row's own file again once the library is held.
                         }
                         if (!removed)
-                            KeepRemoving(deleted); // busy, or failing: kept out, and the rows go once they can
+                            KeepRemoving(deleted, permanent); // busy, or failing: kept out, and the rows go once they can
                     }
-                    if (permanent && removed)
-                        ForgetAnnotations(gone);
+                    if (permanent && removed && !ForgetAnnotations(gone))
+                        KeepRemoving([], permanent: true, owed: gone); // rows are gone; the clear is still owed
                     return new DeleteResult(done, removed);
                 }
                 finally { linked.Dispose(); }
@@ -610,25 +610,32 @@ public sealed class LibraryService : IDisposable
         }
     }
 
-    // A permanent delete takes the files' tags and notes with them, under either spelling (0.9.4 item 5): one statement on a
-    // connection of its own, once their rows have gone. A library too busy for the rows keeps them; they aren't counted while
-    // their file isn't shown (GetTagCounts' held).
-    private void ForgetAnnotations(IReadOnlyList<DeleteRequest> deleted)
+    // Tags and notes of a file deleted for good go once its rows are gone, unless a file is at that path now.
+    // A busy library writes nothing (false) and the next try clears them. A recycle never calls this.
+    private bool ForgetAnnotations(IReadOnlyList<DeleteRequest> deleted)
     {
         if (deleted.Count == 0)
-            return;
+            return true;
+        BeforeForgettingAnnotations?.Invoke();
+        var look = new Indexing.Indexer.Absence { ReadAttributes = ReadAttributes ?? File.GetAttributes };
+        var gone = deleted.Where(f => look.At(f.Path) != Indexing.Indexer.Absence.Look.There).ToList();
+        if (gone.Count == 0)
+            return true;
         try
         {
             using var conn = _db.OpenMetadata();
+            conn.DefaultTimeout = Math.Max(1, (int)Math.Ceiling(DeleteBusyTimeout.TotalSeconds));
             using var wait = new BusyTimeout(conn, (long)DeleteBusyTimeout.TotalMilliseconds);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "DELETE FROM annotations WHERE path IN (SELECT value FROM json_each(@paths));";
             cmd.Parameters.AddWithValue("@paths",
-                System.Text.Json.JsonSerializer.Serialize(deleted.SelectMany(f => PathSpellings.Of(f.Path))));
+                System.Text.Json.JsonSerializer.Serialize(gone.SelectMany(f => PathSpellings.Of(f.Path))));
             cmd.ExecuteNonQuery();
+            return true;
         }
         catch (Microsoft.Data.Sqlite.SqliteException)
         {
+            return false;
         }
     }
 
@@ -636,10 +643,8 @@ public sealed class LibraryService : IDisposable
     internal TimeSpan DeleteBusyTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// Raised (on a pool thread) when rows a delete kept out (the library busy, or failing to remove them) have gone, or their
-    /// files are back on disk or out of reach: the folders (root ids) whose rows a view should read again, and their counts. One delete can
-    /// raise it more than once, for some of its rows each time (a file found back while the rest can't go yet). Not raised
-    /// for a library shut down first.
+    /// Raised (on a pool thread) when a view should read these folders again: rows a delete kept out have settled, or a
+    /// permanent delete has finished with their tags. One delete can raise it more than once. Not raised after shutdown.
     /// </summary>
     public event EventHandler<IReadOnlyList<long>>? DeletedRowsSettled;
 
@@ -648,6 +653,9 @@ public sealed class LibraryService : IDisposable
 
     /// <summary>Test seam: runs before each try at the deleted files' rows (given them), before the library is waited for.</summary>
     internal Action<IReadOnlyList<DeleteRequest>>? BeforeRemovingRows { get; set; }
+
+    /// <summary>Test seam: runs before a permanent delete clears tags and notes, on the thread that clears them.</summary>
+    internal Action? BeforeForgettingAnnotations { get; set; }
 
     // Deleted files' rows the library couldn't drop yet (busy, or failing to): left out of what GetContents reads (review
     // round 2, D-1 / R-1), until the retry settles them. One set for every delete: a delete lets out only the rows it
@@ -687,8 +695,9 @@ public sealed class LibraryService : IDisposable
     // batch after batch), or can remove them, tracked as the delete was: a switch or exit stops it between tries. A file
     // back on disk by then (restored from the Recycle Bin) keeps its row, read once the library is held: it's its own again,
     // and settles at that try, whatever the other files' rows do (a removal that fails: review round 32, R N-1). Settled,
-    // rows are no longer kept out, and the library says which folders to read again.
-    private void KeepRemoving(IReadOnlyList<DeleteRequest> deleted)
+    // rows are no longer kept out, and the library says which folders to read again. A permanent delete clears tags and
+    // notes of a file whose rows went and that is still gone; a lock waits for the next pass. A recycle leaves them.
+    private void KeepRemoving(IReadOnlyList<DeleteRequest> deleted, bool permanent, IReadOnlyList<DeleteRequest>? owed = null)
     {
         lock (_keptOutLock)
             foreach (var row in deleted.SelectMany(f => f.Rows))
@@ -703,23 +712,63 @@ public sealed class LibraryService : IDisposable
                 try
                 {
                     var remaining = deleted;
+                    List<DeleteRequest>? annotations = owed is { Count: > 0 } ? [.. owed] : null;
                     while (!stop.IsCancellationRequested)
                     {
                         await Task.Delay(DeleteRetryDelay, stop).ConfigureAwait(false);
-                        var removal = RemoveRows(remaining);
-                        // Through: every row settles (removed, or kept), and the retry ends, rows or none. Not: what was
-                        // found kept settles now; the rest is tried again.
-                        IReadOnlyList<ItemKey> settled = removal.Removed ? [.. remaining.SelectMany(f => f.Rows)] : removal.Kept;
-                        if (settled.Count > 0)
+                        // A try with nothing left to remove still runs, and ends, once the library is free (a file whose
+                        // rows were all kept). A clear still owed does not start another try at the rows.
+                        var rowsDone = false;
+                        IReadOnlyList<long>? rowRoots = null;
+                        if (remaining.Count > 0 || annotations is null)
                         {
-                            lock (_keptOutLock)
-                                foreach (var row in settled)
-                                    _keptOut.Remove(row);
-                            DeletedRowsSettled?.Invoke(this, [.. settled.Select(r => r.RootId).Distinct()]);
+                            var removal = RemoveRows(remaining);
+                            // Through: every row settles (removed, or kept), and the retry ends, rows or none. Not: what was
+                            // found kept settles now; the rest is tried again.
+                            IReadOnlyList<ItemKey> settled = removal.Removed ? [.. remaining.SelectMany(f => f.Rows)] : removal.Kept;
+                            if (settled.Count > 0)
+                            {
+                                lock (_keptOutLock)
+                                    foreach (var row in settled)
+                                        _keptOut.Remove(row);
+                                rowRoots = [.. settled.Select(r => r.RootId).Distinct()];
+                            }
+                            if (removal.Removed)
+                            {
+                                if (permanent)
+                                {
+                                    var cleared = Without(remaining, removal.Kept);
+                                    if (cleared.Count > 0)
+                                        annotations = cleared;
+                                }
+                                remaining = [];
+                                rowsDone = true;
+                            }
+                            else
+                                remaining = Without(remaining, removal.Kept);
                         }
-                        if (removal.Removed)
+                        else
+                            rowsDone = true;
+                        if (annotations is { Count: > 0 } && !ForgetAnnotations(annotations))
+                        {
+                            // The rows have settled; the clear has not. Say so now, and again once the tags have gone.
+                            if (rowRoots is { Count: > 0 })
+                                DeletedRowsSettled?.Invoke(this, rowRoots);
+                            continue;
+                        }
+                        IReadOnlyList<long>? tell = rowRoots;
+                        if (annotations is { Count: > 0 })
+                        {
+                            var fromFiles = annotations.SelectMany(f => f.Rows).Select(r => r.RootId);
+                            tell = tell is { Count: > 0 }
+                                ? [.. tell.Concat(fromFiles).Distinct()]
+                                : [.. fromFiles.Distinct()];
+                        }
+                        if (tell is { Count: > 0 })
+                            DeletedRowsSettled?.Invoke(this, tell);
+                        annotations = null;
+                        if (rowsDone)
                             return;
-                        remaining = Without(remaining, removal.Kept);
                     }
                 }
                 catch (OperationCanceledException)

@@ -5,6 +5,18 @@ All notable changes to Aperture Image Browser are documented here. The format fo
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-18
+
+### Fixed
+- **A permanent delete removes the files' tags and notes, even when Aperture is busy.** When the
+  library is busy at that moment, Aperture clears them once it frees, and the grid drops them
+  then. A file put back at the same path keeps the tags saved for it. If Aperture quits before
+  the library frees, the tags and notes stay.
+- **A photo named after someone, with one digit joined to the name,** such as `Sam1.jpg`,
+  `Sam_2.jpg` or `Pict-1.jpg`, shows its name line again. `SAM_`, `CIMG`, `IMAG` and `PICT`
+  are read as a camera's file name only when two or more digits follow, as in `SAM_0001` or
+  `CIMG42`.
+
 ## [0.9.4] - 2026-11-29
 
 ### Added

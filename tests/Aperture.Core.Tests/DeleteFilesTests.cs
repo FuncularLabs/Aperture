@@ -563,6 +563,36 @@ public class DeleteFilesTests
     }
 
     [Fact]
+    public void WhenTheRowsSettle_TheGridReadsTagsAgain_AndKeepsAnotherFiles()
+    {
+        // A deferred clear finishes after the delete returned. The grid reads tags again with the folders, so a path
+        // whose tags have gone drops them, and another file's tags stay.
+        Sta.Run(() =>
+        {
+            using var f = new Fixture();
+            f.Library.SaveAnnotation(f.PathOf("a.jpg"), ["beach"], "a note");
+            f.Library.SaveAnnotation(f.PathOf("b.jpg"), ["keep"], "stays");
+            f.ReadAgain();
+            Assert.Equal(["beach"], f.Tile("a.jpg").Annotation.Tags);
+            Assert.Equal(["keep"], f.Tile("b.jpg").Annotation.Tags);
+            using (var conn = f.Library.Database.OpenMetadata())
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "DELETE FROM annotations WHERE path = @p;";
+                cmd.Parameters.AddWithValue("@p", f.PathOf("a.jpg"));
+                cmd.ExecuteNonQuery();
+            }
+
+            f.Vm.DeletedRowsSettledForTests([f.Tile("a.jpg").Item.RootId]);
+
+            Assert.True(Sta.PumpUntil(() => !f.Tile("a.jpg").HasTags && f.Tile("a.jpg").Annotation.Note == "", Wait),
+                "the grid kept the old tags");
+            Assert.Equal(["keep"], f.Tile("b.jpg").Annotation.Tags);
+            Assert.Equal("stays", f.Tile("b.jpg").Annotation.Note);
+        });
+    }
+
+    [Fact]
     public void WhenTheLibrarySaysTheRowsHaveSettled_OnAPoolThread_TheyreReadAgainOnTheUiThread()
     {
         // Review round 38, D N-1 (X5; lens D's probe): the library says so on a pool thread (a later try, the view idle); the

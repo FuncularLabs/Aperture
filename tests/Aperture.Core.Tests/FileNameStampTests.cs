@@ -87,6 +87,10 @@ public class FileNameStampTests
     [InlineData("CIMG0042.JPG")]
     [InlineData("IMAG0042.jpg")]
     [InlineData("PICT0042.JPG")]
+    [InlineData("SAM_0001.jpg")]                       // a counter of two digits or more, four not required
+    [InlineData("CIMG42.jpg")]
+    [InlineData("IMAG12.jpg")]
+    [InlineData("PICT99.jpg")]
     [InlineData("Jun 12, 2025, 06_13_09 PM.png")]      // a date with a month's name (Paul's Branding screenshot)
     [InlineData("12 June 2025.jpg")]
     [InlineData("Saturday, June 14, 2025 at 3.04.05 PM.png")]
@@ -143,6 +147,12 @@ public class FileNameStampTests
     [InlineData("sam (3).jpg")]
     [InlineData("Pict 2.jpg")]
     [InlineData("Holiday SAM_0001.jpg")]                    // a prefix only where a name starts
+    [InlineData("20261114_SAM_0001.jpg")]                   // a date before the prefix: still a name
+    [InlineData("Sam1.jpg")]                                // one digit after the prefix is a name
+    [InlineData("Sam_2.jpg")]
+    [InlineData("Sam-2.jpg")]
+    [InlineData("Pict-1.jpg")]
+    [InlineData("Imag2.jpg")]
     public void MoreThanAStamp(string name) => Assert.False(FileNameStamp.IsJustAStamp(name), name);
 
     [Theory]
