@@ -22,7 +22,7 @@ public class LibraryTopTests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             using var data = new TempDir();
             using var photos = new TempDir();
-            foreach (var file in new[] { "a.jpg", @"Trip\b.jpg", @"Trip\Day 1\c.jpg" })
+            foreach (var file in (ReadOnlySpan<string>)["a.jpg", @"Trip\b.jpg", @"Trip\Day 1\c.jpg"])
                 TestImages.Write(Path.Combine(photos.Path, file), 64, 48);
             var library = new LibraryService(data.Path);
             library.IndexRoot(library.AddRoot(photos.Path, "Photos")); // the library's one folder
@@ -316,7 +316,7 @@ public class LibraryTopTests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             using var data = new TempDir();
             using var photos = new TempDir();
-            foreach (var file in new[] { "a.jpg", "b.jpg", "c.jpg" })
+            foreach (var file in (ReadOnlySpan<string>)["a.jpg", "b.jpg", "c.jpg"])
                 TestImages.Write(Path.Combine(photos.Path, file), 64, 48);
             var library = new LibraryService(data.Path);
             library.IndexRoot(library.AddRoot(photos.Path, "Photos"));
@@ -346,9 +346,9 @@ public class LibraryTopTests
             using var data = new TempDir();
             using var photos = new TempDir();
             using var more = new TempDir();
-            foreach (var file in new[] { "a.jpg", "b.jpg", "c.jpg" })
+            foreach (var file in (ReadOnlySpan<string>)["a.jpg", "b.jpg", "c.jpg"])
                 TestImages.Write(Path.Combine(photos.Path, file), 64, 48);
-            foreach (var file in new[] { "d.jpg", "e.jpg" })
+            foreach (var file in (ReadOnlySpan<string>)["d.jpg", "e.jpg"])
                 TestImages.Write(Path.Combine(more.Path, file), 64, 48);
             var library = new LibraryService(data.Path);
             library.IndexRoot(library.AddRoot(photos.Path, "Photos"));

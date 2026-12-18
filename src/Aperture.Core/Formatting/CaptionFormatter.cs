@@ -52,7 +52,7 @@ public static class CaptionFormatter
         // Split off the format specifier at the first ':' so time formats like
         // "HH:mm" (which contain a colon) stay intact.
         string? fmt = null;
-        var colon = expr.IndexOf(':');
+        var colon = expr.IndexOf(':', StringComparison.Ordinal);
         var valuePart = expr;
         if (colon >= 0)
         {

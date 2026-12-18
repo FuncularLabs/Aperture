@@ -50,8 +50,8 @@ public class LibraryServiceReadTests
         var (data, photos, library, _) = Library();
         using var __ = data;
         using var ___ = photos;
-        var reading = new ManualResetEventSlim();
-        var release = new ManualResetEventSlim();
+        using var reading = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
         library.ReadingContents = () =>
         {
             reading.Set();
@@ -77,10 +77,10 @@ public class LibraryServiceReadTests
         for (var i = 0; i < 3; i++)
             TestImages.Write(Path.Combine(photos.Path, $"p{i}.jpg"), 32, 24);
         var dataDir = Path.Combine(outer.Path, "catalog");
-        var library = new LibraryService(dataDir);
+        using var library = new LibraryService(dataDir);
         library.IndexRoot(library.AddRoot(photos.Path, "L"));
-        var reading = new ManualResetEventSlim();
-        var release = new ManualResetEventSlim();
+        using var reading = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
         library.ReadingContents = () =>
         {
             reading.Set();

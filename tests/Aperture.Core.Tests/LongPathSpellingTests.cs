@@ -81,7 +81,7 @@ public class LongPathSpellingTests
         TestImages.Write(@"\\?\" + Path.Combine(sub, "a.jpg"), 32, 24);
         if (besideATwin)
             TestImages.Write(Path.Combine(photos, "Sub", "twin.jpg"), 32, 24);
-        var library = new LibraryService(data.Path);
+        using var library = new LibraryService(data.Path);
         try
         {
             var root = library.AddRoot(Assert.Single(FolderAdditions.Plan([@"\\?\" + photos], [], _ => true)).Path, "Photos");
@@ -160,7 +160,7 @@ public class LongPathSpellingTests
         TestImages.Write(@"\\?\" + Path.Combine(folder, "real.jpg"), 32, 24);
         if (besideATwin)
             TestImages.Write(disk.Combine("Trips", "twin.jpg"), 32, 24);
-        var library = new LibraryService(data.Path);
+        using var library = new LibraryService(data.Path);
         try
         {
             var plan = Assert.Single(FolderAdditions.Plan([@"\\?\" + folder], [], _ => true));
@@ -367,7 +367,7 @@ public class LongPathSpellingTests
                 if (!nested)
                 {
                     vm.RemoveRootCommand.Execute(vm.Roots.Single());
-                    Assert.True(Sta.PumpUntil(() => vm.Roots.Count == 0 && !Tiles().Any(), TimeSpan.FromSeconds(10)), "not removed");
+                    Assert.True(Sta.PumpUntil(() => vm.Roots.Count == 0 && Tiles().Count == 0, TimeSpan.FromSeconds(10)), "not removed");
                 }
                 vm.AddFolders([@"\\?\" + pick]);
                 Assert.True(Sta.PumpUntil(() => vm.Roots.Count == (nested ? 2 : 1), TimeSpan.FromSeconds(10)), "not added");
@@ -398,7 +398,7 @@ public class LongPathSpellingTests
         using var disk = new TempDir();
         var folder = disk.Combine("Pictures");
         Directory.CreateDirectory(folder);
-        var library = new LibraryService(data.Path);
+        using var library = new LibraryService(data.Path);
         try
         {
             Assert.Equal(@"\\?\" + folder, library.AddRoot(@"\\?\" + folder, "Pictures").Path);
@@ -525,7 +525,7 @@ public class LongPathSpellingTests
                 vm.MoveToCommand.Execute(Tiles().First(t => t.FileName == "a.jpg"));
                 Assert.True(Sta.PumpUntil(() => !vm.IsMoving, Wait), "still moving");
                 Assert.True(File.Exists(Path.Combine(keep, "a.jpg")));
-                Assert.Contains("should you add that folder later", Assert.Single(questions));
+                Assert.Contains("should you add that folder later", Assert.Single(questions), StringComparison.Ordinal);
 
                 vm.AddFolders([@"\\?\" + keep]);
                 var moved = Path.Combine(keep, "a.jpg");
@@ -682,7 +682,7 @@ public class LongPathSpellingTests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             using var data = new TempDir();
             using var photos = new TempDir();
-            foreach (var name in new[] { "a.jpg", "b.jpg" })
+            foreach (var name in (ReadOnlySpan<string>)["a.jpg", "b.jpg"])
                 TestImages.Write(photos.Combine("Photos", name), 32, 24);
             TestImages.Write(photos.Combine("Photos", "Trips", "t.jpg"), 32, 24);
             var library = new LibraryService(data.Path);

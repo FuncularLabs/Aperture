@@ -97,7 +97,7 @@ public class VideoPlaybackTests
         Assert.False(playback.CanSeek);
         Assert.Equal("0:00 / –:––", playback.TimeText);
         playback.PositionSeconds = 10; // no seek before it has opened
-        Assert.DoesNotContain(_players[0].Calls, c => c.StartsWith("seek:"));
+        Assert.DoesNotContain(_players[0].Calls, c => c.StartsWith("seek:", StringComparison.Ordinal));
         Assert.Equal(0, playback.PositionSeconds);
     }
 
@@ -159,7 +159,7 @@ public class VideoPlaybackTests
 
         playback.Seek(asked);
 
-        Assert.DoesNotContain(_players[0].Calls, c => c.StartsWith("seek:"));
+        Assert.DoesNotContain(_players[0].Calls, c => c.StartsWith("seek:", StringComparison.Ordinal));
         Assert.Equal(0, playback.PositionSeconds);
     }
 
@@ -296,7 +296,7 @@ public class VideoPlaybackTests
         Assert.Equal("0:12 / 1:23", playback.TimeText);
         Assert.Contains(nameof(VideoPlayback.PositionSeconds), changed);
         Assert.Contains(nameof(VideoPlayback.TimeText), changed);
-        Assert.DoesNotContain(_players[0].Calls, c => c.StartsWith("seek:")); // following it isn't seeking it
+        Assert.DoesNotContain(_players[0].Calls, c => c.StartsWith("seek:", StringComparison.Ordinal)); // following it isn't seeking it
     }
 
     [Fact]
@@ -312,7 +312,7 @@ public class VideoPlaybackTests
         _players[0].PlayTo(41);          // …which plays on a little
         playback.Tick();
         Assert.Equal(40, playback.PositionSeconds); // the bar stays under the pointer
-        Assert.Equal("seek:40", _players[0].Calls.Last(c => c.StartsWith("seek:")));
+        Assert.Equal("seek:40", _players[0].Calls.Last(c => c.StartsWith("seek:", StringComparison.Ordinal)));
 
         playback.EndScrub();
         playback.Tick();
@@ -364,7 +364,7 @@ public class VideoPlaybackTests
         Assert.False(playback.CanSeek);
         Assert.Equal("0:05", playback.TimeText);
         playback.Seek(1);
-        Assert.DoesNotContain(_players[0].Calls, c => c.StartsWith("seek:"));
+        Assert.DoesNotContain(_players[0].Calls, c => c.StartsWith("seek:", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -609,8 +609,8 @@ public class VideoPlaybackTests
         Assert.False(playback.IsPlaying);
         Assert.True(_players[0].IsClosed);
         Assert.False(playback.SpaceToggles); // Space closes quick view, as for a photo
-        Assert.Contains("can't be played here", playback.StatusLine);
-        Assert.Contains("Enter", playback.StatusLine);
+        Assert.Contains("can't be played here", playback.StatusLine, StringComparison.Ordinal);
+        Assert.Contains("Enter", playback.StatusLine, StringComparison.Ordinal);
         playback.Toggle();                   // nothing to play
         Assert.False(playback.IsPlaying);
     }

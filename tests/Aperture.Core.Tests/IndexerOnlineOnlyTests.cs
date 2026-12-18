@@ -22,9 +22,9 @@ public class IndexerOnlineOnlyTests
     private static (ApertureScope Scope, Root Root, List<string> Reads) Library(params string[] more)
     {
         var scope = new ApertureScope();
-        foreach (var name in new[] { "here.jpg", "cloud1.jpg", "cloud2.jpg" }.Concat(more))
+        foreach (var name in ((string[])["here.jpg", "cloud1.jpg", "cloud2.jpg"]).Concat(more))
             TestImages.Write(scope.Library.Combine(name), 64, 48);
-        foreach (var name in new[] { "cloud1.jpg", "cloud2.jpg" }.Concat(more.Where(m => m.StartsWith("cloud"))))
+        foreach (var name in ((string[])["cloud1.jpg", "cloud2.jpg"]).Concat(more.Where(m => m.StartsWith("cloud", StringComparison.Ordinal))))
             MakeOnlineOnly(scope.Library.Combine(name));
         var reads = new List<string>();
         scope.Indexer.Reading = reads.Add;
@@ -249,8 +249,8 @@ public class IndexerOnlineOnlyTests
         Run(scope, root, OnlineOnlyChoice.Background, reports);
 
         var order = FileScanner.Scan(root.Path).Select(f => f.RelPath).ToList();
-        var local = order.Where(n => !n.StartsWith("cloud")).ToList();
-        var cloud = order.Where(n => n.StartsWith("cloud")).ToList();
+        var local = order.Where(n => !n.StartsWith("cloud", StringComparison.Ordinal)).ToList();
+        var cloud = order.Where(n => n.StartsWith("cloud", StringComparison.Ordinal)).ToList();
         Assert.Equal([.. local, .. cloud], reads);              // the rest in their usual order, then them, in theirs
         Assert.Equal(6, Names(scope, root).Count);
         Assert.All(reports.Where(r => r.Phase == IndexPhase.Indexing),

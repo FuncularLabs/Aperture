@@ -223,7 +223,7 @@ public class RootOrderTests
 
             f.Vm.Roots.Single(r => r.Alias == "alpha").Alias = "Zulu";
             Assert.Equal("Gamma, Zulu, Beta", f.Tree());
-            foreach (var name in new[] { "Zed", "Aardvark" })
+            foreach (var name in (ReadOnlySpan<string>)["Zed", "Aardvark"])
             {
                 var dir = Path.Combine(f.Photos.Path, name);
                 TestImages.Write(Path.Combine(dir, "p.jpg"), 32, 24);

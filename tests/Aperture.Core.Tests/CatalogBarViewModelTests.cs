@@ -122,7 +122,7 @@ public class CatalogBarViewModelTests
     [Fact]
     public async Task Libraries_CarryEachLibrarysLastCount_UntilItsOwnFilesAreRead()
     {
-        var held = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
         await using var f = new Fixture(dir => { held.Wait(TimeSpan.FromSeconds(10)); return LibraryCount.Read(dir); });
         var work = f.AddLibrary("Work");
         f.Service.Registry.SetItemCount(work.Id, 42);
@@ -255,7 +255,7 @@ public class CatalogBarViewModelTests
         Assert.Empty(f.Dialogs.FolderInitialDirs);
         var (message, isError) = Assert.Single(f.Dialogs.Messages);
         Assert.True(isError);
-        Assert.Contains("can't contain", message);
+        Assert.Contains("can't contain", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -420,8 +420,8 @@ public class CatalogBarViewModelTests
         await f.Run(f.Bar.DeleteFilesCommand, work.Id);
 
         var warning = Assert.Single(f.Dialogs.ConfirmMessages);
-        Assert.Contains(work.Dir, warning);
-        Assert.Contains("not touched", warning);
+        Assert.Contains(work.Dir, warning, StringComparison.Ordinal);
+        Assert.Contains("not touched", warning, StringComparison.Ordinal);
         Assert.Equal("[Default]", Listed(f.Bar));
         Assert.False(File.Exists(Path.Combine(work.Dir, ApertureDatabase.MetadataFileName)));
         Assert.True(File.Exists(Path.Combine(work.Dir, "keep.txt")));
@@ -442,9 +442,9 @@ public class CatalogBarViewModelTests
 
         var (message, isError) = Assert.Single(f.Dialogs.Messages);
         Assert.True(isError);
-        Assert.Contains(settings, message);
-        Assert.Contains("the files below couldn't be deleted", message); // true whether some or all were left
-        Assert.Contains("another program may be using them, or Windows didn't allow it", message); // not one guessed cause
+        Assert.Contains(settings, message, StringComparison.Ordinal);
+        Assert.Contains("the files below couldn't be deleted", message, StringComparison.Ordinal); // true whether some or all were left
+        Assert.Contains("another program may be using them, or Windows didn't allow it", message, StringComparison.Ordinal); // not one guessed cause
     }
 
     [Fact]
@@ -462,11 +462,11 @@ public class CatalogBarViewModelTests
 
         var (message, isError) = Assert.Single(f.Dialogs.Messages);
         Assert.True(isError);
-        Assert.Contains(usb.Dir, message);
-        Assert.Contains("not all of its files could be deleted", message);
-        Assert.Contains("Open library", message); // how to finish once the drive is back —
-        Assert.Contains("switch to another library", message); // a library can't be deleted while it's the open one
-        Assert.DoesNotContain("another program", message);
+        Assert.Contains(usb.Dir, message, StringComparison.Ordinal);
+        Assert.Contains("not all of its files could be deleted", message, StringComparison.Ordinal);
+        Assert.Contains("Open library", message, StringComparison.Ordinal); // how to finish once the drive is back —
+        Assert.Contains("switch to another library", message, StringComparison.Ordinal); // a library can't be deleted while it's the open one
+        Assert.DoesNotContain("another program", message, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(unplugged, ApertureDatabase.MetadataFileName)));
     }
 
@@ -511,7 +511,7 @@ public class CatalogBarViewModelTests
 
         var (message, isError) = Assert.Single(f.Dialogs.Messages);
         Assert.True(isError);
-        Assert.StartsWith("The library operation failed", message);
+        Assert.StartsWith("The library operation failed", message, StringComparison.Ordinal);
         Assert.False(f.Bar.IsBusy);
     }
 
@@ -591,7 +591,7 @@ public class CatalogBarViewModelTests
         Assert.Equal("[Default], zoo", Listed(f.Bar));
         var (message, isError) = Assert.Single(f.Dialogs.Messages);
         Assert.True(isError);
-        Assert.Contains("couldn't save its list of libraries", message);
+        Assert.Contains("couldn't save its list of libraries", message, StringComparison.Ordinal);
     }
 
     // --- Counts of the libraries that aren't open (0.9.1 batch, item 6) ---------------------------------
@@ -647,8 +647,8 @@ public class CatalogBarViewModelTests
     [Fact]
     public async Task ACountFromAnOlderRefresh_IsDropped()
     {
-        var firstRead = new ManualResetEventSlim();
-        var reading = new ManualResetEventSlim();
+        using var firstRead = new ManualResetEventSlim();
+        using var reading = new ManualResetEventSlim();
         var reads = 0;
         var holding = false;
         await using var f = new Fixture(_ =>
@@ -700,7 +700,7 @@ public class CatalogBarViewModelTests
     public async Task ACountThatLands_ChangesTheItemTheListShows()
     {
         // The list isn't rebuilt for a count: the item it shows says its count changed, for the binding.
-        var held = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
         await using var f = new Fixture(_ => { held.Wait(TimeSpan.FromSeconds(10)); return 7; });
         var work = f.AddLibrary("Work");
         var item = f.Bar.Libraries.Single(l => l.Id == work.Id);
@@ -719,8 +719,8 @@ public class CatalogBarViewModelTests
     public async Task DeleteFiles_WaitsForACountReadOfThatLibrary()
     {
         // A read holds the library's database open while it runs: deleting its files meanwhile would leave some behind.
-        var held = new ManualResetEventSlim();
-        var reading = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
+        using var reading = new ManualResetEventSlim();
         await using var f = new Fixture(dir =>
         {
             reading.Set();

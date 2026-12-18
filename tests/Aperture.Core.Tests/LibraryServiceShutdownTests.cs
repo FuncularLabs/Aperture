@@ -41,7 +41,7 @@ public class LibraryServiceShutdownTests
         using var dataDir = new TempDir();
         using var lib = new TempDir();
         WriteImages(lib.Path, 3);
-        var service = new LibraryService(dataDir.Path);
+        using var service = new LibraryService(dataDir.Path);
         var held = new BlockingProgress();
         var indexing = service.IndexRootAsync(service.AddRoot(lib.Path, "L"), held);
         Assert.True(held.Entered.Wait(5000));
@@ -63,7 +63,7 @@ public class LibraryServiceShutdownTests
         using var dataDir = new TempDir();
         using var lib = new TempDir();
         WriteImages(lib.Path, 1);
-        var service = new LibraryService(dataDir.Path);
+        using var service = new LibraryService(dataDir.Path);
         var root = service.AddRoot(lib.Path, "L");
         var held = new BlockingProgress();
         var indexing = service.IndexRootAsync(root, held);
@@ -84,7 +84,7 @@ public class LibraryServiceShutdownTests
         using var dataDir = new TempDir();
         using var lib = new TempDir();
         WriteImages(lib.Path, 4);
-        var service = new LibraryService(dataDir.Path);
+        using var service = new LibraryService(dataDir.Path);
         var root = service.AddRoot(lib.Path, "L");
         await service.IndexRootAsync(root);
 
@@ -103,7 +103,7 @@ public class LibraryServiceShutdownTests
         var dataDir = Path.Combine(outer.Path, "catalog");
         WriteImages(lib.Path, 4);
 
-        var service = new LibraryService(dataDir);
+        using var service = new LibraryService(dataDir);
         await service.IndexRootAsync(service.AddRoot(lib.Path, "L"));
         await service.ShutdownAsync();
 
@@ -118,7 +118,7 @@ public class LibraryServiceShutdownTests
         using var lib = new TempDir();
         TestImages.Write(Path.Combine(lib.Path, "a.jpg"), 64, 64);
 
-        var service = new LibraryService(dataDir.Path);
+        using var service = new LibraryService(dataDir.Path);
         var root = service.AddRoot(lib.Path, "L");
         await service.ShutdownAsync();
 
@@ -177,7 +177,7 @@ public class LibraryServiceShutdownTests
     {
         using var dataDir = new TempDir();
         using var lib = new TempDir();
-        var service = new LibraryService(dataDir.Path);
+        using var service = new LibraryService(dataDir.Path);
         service.Watch(service.AddRoot(lib.Path, "L"));
         Assert.Equal(1, service.WatcherCount);
 
@@ -191,7 +191,7 @@ public class LibraryServiceShutdownTests
     {
         using var dataDir = new TempDir();
         using var lib = new TempDir();
-        var service = new LibraryService(dataDir.Path);
+        using var service = new LibraryService(dataDir.Path);
         var root = service.AddRoot(lib.Path, "L");
         await service.ShutdownAsync();
 
@@ -208,7 +208,7 @@ public class LibraryServiceShutdownTests
         using var dataDir = new TempDir();
         using var lib = new TempDir();
         TestImages.Write(Path.Combine(lib.Path, "a.jpg"), 64, 64);
-        var service = new LibraryService(dataDir.Path);
+        using var service = new LibraryService(dataDir.Path);
         await service.IndexRootAsync(service.AddRoot(lib.Path, "L"));
         var row = service.GetUnion().Single();
 
@@ -223,7 +223,7 @@ public class LibraryServiceShutdownTests
         using var dataDir = new TempDir();
         using var lib = new TempDir();
         TestImages.Write(Path.Combine(lib.Path, "a.jpg"), 64, 64);
-        var service = new LibraryService(dataDir.Path);
+        using var service = new LibraryService(dataDir.Path);
         await service.IndexRootAsync(service.AddRoot(lib.Path, "L"));
         var row = service.GetUnion().Single();
         var thumbnails = new Aperture.App.Services.ThumbnailService(service); // what TileVm.BeginLoad (async void) awaits
@@ -244,7 +244,7 @@ public class LibraryServiceShutdownTests
         var dir = outer.Combine("lib");
         Assert.False(LibraryService.IsOpen(dir));
 
-        var service = new LibraryService(dir);
+        using var service = new LibraryService(dir);
         Assert.True(LibraryService.IsOpen(dir));
         Assert.True(LibraryService.IsOpen(dir.ToUpperInvariant() + Path.DirectorySeparatorChar));
 
@@ -301,7 +301,7 @@ public class LibraryServiceShutdownTests
     {
         using var dir = new TempDir();
         using (new LibraryService(dir.Path)) { }
-        var probe = new FileStream(
+        using var probe = new FileStream(
             Path.Combine(dir.Path, ApertureDatabase.LockFileName), FileMode.Open, FileAccess.Read, FileShare.None);
         var release = new Thread(() => { Thread.Sleep(50); probe.Dispose(); }); // a dedicated thread: no pool delays
         release.Start();
@@ -319,7 +319,7 @@ public class LibraryServiceShutdownTests
         using (new LibraryService(dir.Path)) { }
         var db = Path.Combine(dir.Path, ApertureDatabase.MetadataFileName);
         var lockFile = Path.Combine(dir.Path, ApertureDatabase.LockFileName);
-        var deleting = new FileStream(lockFile,
+        using var deleting = new FileStream(lockFile,
             FileMode.Open, FileAccess.Read, FileShare.None, 1, FileOptions.DeleteOnClose); // another window's delete…
         File.Delete(db);
         var finishes = new Thread(() => { Thread.Sleep(50); deleting.Dispose(); });         // …finishing while this one waits
@@ -328,7 +328,7 @@ public class LibraryServiceShutdownTests
         var ex = Assert.ThrowsAny<IOException>(() => new LibraryService(dir.Path, mustExist: true));
         finishes.Join();
 
-        Assert.Contains("no Aperture library", ex.Message); // it got the lock and re-checked; not just "can't open"
+        Assert.Contains("no Aperture library", ex.Message, StringComparison.Ordinal); // it got the lock and re-checked; not just "can't open"
         Assert.False(File.Exists(db));                      // not recreated as an empty library
         Assert.False(File.Exists(lockFile));                // and the lock file it made is gone again
     }

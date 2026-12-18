@@ -32,7 +32,7 @@ public sealed class ShortNamesFactAttribute : FactAttribute
         try
         {
             var longOne = Directory.CreateDirectory(Path.Combine(mine, "A folder with a long name")).FullName;
-            return Path.GetFileName(ShortPath.Of(longOne)).Contains('~');
+            return Path.GetFileName(ShortPath.Of(longOne)).Contains('~', StringComparison.Ordinal);
         }
         catch (Exception)
         {

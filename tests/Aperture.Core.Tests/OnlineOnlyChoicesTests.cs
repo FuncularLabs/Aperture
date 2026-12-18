@@ -105,6 +105,6 @@ public class OnlineOnlyChoicesTests
         Assert.False(settings.Current.GroupByDate);
         var choices = new OnlineOnlyChoices(settings);
         Assert.Null(choices.Known(1));
-        Assert.Equal(value.Contains("\"3\": \"Now\"") ? OnlineOnlyChoice.Now : null, choices.Known(3));
+        Assert.Equal(value.Contains("\"3\": \"Now\"", StringComparison.Ordinal) ? OnlineOnlyChoice.Now : null, choices.Known(3));
     }
 }

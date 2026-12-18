@@ -105,7 +105,7 @@ internal static class ReleaseTag
     {
         var s = versionText.Trim();
         if (s.StartsWith('v') || s.StartsWith('V')) s = s[1..];
-        var plus = s.IndexOf('+');
+        var plus = s.IndexOf('+', StringComparison.Ordinal);
         if (plus >= 0) s = s[..plus];
         s = s.Trim();
         return s.Length == 0 ? null : $"v{s}";

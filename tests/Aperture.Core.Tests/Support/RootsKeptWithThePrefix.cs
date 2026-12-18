@@ -21,7 +21,7 @@ public static class RootsKeptWithThePrefix
             Recursive = recursive,
             AddedUtc = DateTime.UtcNow,
         });
-        Assert.StartsWith(@"\\?\", root.Path);
+        Assert.StartsWith(@"\\?\", root.Path, StringComparison.Ordinal);
         return root;
     }
 }

@@ -302,7 +302,7 @@ public class QuickLookDetailTests
             vm.OpenQuickLookCommand.Execute(null); // p0, held
             vm.QuickLookNextCommand.Execute(null);
             Assert.True(Sta.PumpUntil(() => vm.QuickLookImage is not null, Wait), "p1 wasn't shown");
-            Assert.StartsWith("p1.jpg", vm.QuickLookCaption);
+            Assert.StartsWith("p1.jpg", vm.QuickLookCaption, StringComparison.Ordinal);
             var p1 = vm.QuickLookImage;
             var shown = ImagesShown(vm);
 

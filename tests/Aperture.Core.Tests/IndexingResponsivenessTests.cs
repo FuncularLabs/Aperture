@@ -453,9 +453,9 @@ public class IndexingResponsivenessTests
     {
         // Review R1-B1: the startup read (older) lands while a refresh's read (newer) is under way; the refresh's rows,
         // overtaken, must be read again rather than dropped.
-        var releaseStartup = new ManualResetEventSlim();
-        var heldRefresh = new ManualResetEventSlim();
-        var releaseRefresh = new ManualResetEventSlim();
+        using var releaseStartup = new ManualResetEventSlim();
+        using var heldRefresh = new ManualResetEventSlim();
+        using var releaseRefresh = new ManualResetEventSlim();
         WithHeldStartup(3, (library, vm, _, folder) =>
         {
             TestImages.Write(Path.Combine(folder, "later.jpg"), 32, 24);
@@ -476,7 +476,7 @@ public class IndexingResponsivenessTests
     public void TheStartupTree_IsBuilt_WhenARefreshOvertookStartup()
     {
         // Review R1-A3: a refresh (a folder streaming in) landing before the startup read did left the tree unbuilt.
-        var releaseStartup = new ManualResetEventSlim();
+        using var releaseStartup = new ManualResetEventSlim();
         WithHeldStartup(3, (_, vm, _, _) =>
         {
             vm.RequestRefresh(rows: true, tree: false, countRoot: null); // lands first, and builds the grid
@@ -620,9 +620,9 @@ public class IndexingResponsivenessTests
                 f.Vm.AddFolder(folder, includeSubfolders: true);
                 Assert.True(Sta.PumpUntil(f.Settled, Wait));
 
-                Assert.Contains(headlines, h => h.StartsWith("Counting files in new…"));
+                Assert.Contains(headlines, h => h.StartsWith("Counting files in new…", StringComparison.Ordinal));
                 Assert.Contains("Indexing new: 0 of 30 files", headlines);
-                Assert.True(headlines.FindIndex(h => h.StartsWith("Counting")) < headlines.IndexOf("Indexing new: 0 of 30 files"));
+                Assert.True(headlines.FindIndex(h => h.StartsWith("Counting", StringComparison.Ordinal)) < headlines.IndexOf("Indexing new: 0 of 30 files"));
                 Assert.Contains("This might take a while. You can keep browsing. 1 of the files is online-only, so it's "
                                 + "downloaded as it's indexed.", notes);
                 Assert.Equal(("", ""), (f.Vm.IndexingText, f.Vm.IndexingNote));
@@ -640,9 +640,9 @@ public class IndexingResponsivenessTests
     public void ARunsEnd_OvertakenByTheStartupRead_StillEndsTheIndexing_AndBuildsTheTree()
     {
         // Review R2-2: the refresh read again after being overtaken carries the run's end and its tree with it.
-        var releaseStartup = new ManualResetEventSlim();
-        var heldRefresh = new ManualResetEventSlim();
-        var releaseRefresh = new ManualResetEventSlim();
+        using var releaseStartup = new ManualResetEventSlim();
+        using var heldRefresh = new ManualResetEventSlim();
+        using var releaseRefresh = new ManualResetEventSlim();
         WithHeldStartup(3, (_, vm, _, folder) =>
         {
             TestImages.Write(Path.Combine(folder, "New", "n.jpg"), 32, 24);
@@ -916,12 +916,12 @@ public class IndexingResponsivenessTests
             {
                 if (e.PropertyName == nameof(MainViewModel.IsIndexing))
                     changes.Add(f.Vm.IsIndexing);
-                if (e.PropertyName == nameof(MainViewModel.SyncStatus) && f.Vm.IsIndexing && f.Vm.SyncStatus.Contains("up to date"))
+                if (e.PropertyName == nameof(MainViewModel.SyncStatus) && f.Vm.IsIndexing && f.Vm.SyncStatus.Contains("up to date", StringComparison.Ordinal))
                     stalePills.Add(f.Vm.SyncStatus);
             };
 
             f.Vm.AddFolder(folder, includeSubfolders: true);
-            Assert.DoesNotContain("up to date", f.Vm.SyncStatus); // from the run's start, not only once the pill changes (R5-1)
+            Assert.DoesNotContain("up to date", f.Vm.SyncStatus, StringComparison.Ordinal); // from the run's start, not only once the pill changes (R5-1)
             Assert.True(Sta.PumpUntil(f.Settled, TimeSpan.FromSeconds(60)));
 
             Assert.Equal([true, false], changes);
@@ -942,7 +942,7 @@ public class IndexingResponsivenessTests
                 inner.Report(value);
                 return;
             }
-            var release = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
             window.BeginInvoke(() => release.Wait(TimeSpan.FromSeconds(5)));
             inner.Report(value);
             _ = Task.Run(async () =>

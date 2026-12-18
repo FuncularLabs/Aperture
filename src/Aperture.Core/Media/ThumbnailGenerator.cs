@@ -58,7 +58,9 @@ public sealed class ThumbnailGenerator
         if (decoded is null)
             return null;
 
+#pragma warning disable CA2000 // Disposed in finally when distinct from decoded (ApplyOrigin may return decoded itself).
         var upright = ApplyOrigin(decoded, origin);
+#pragma warning restore CA2000
         try
         {
             var thumbs = EncodeSizes(upright, sizes);

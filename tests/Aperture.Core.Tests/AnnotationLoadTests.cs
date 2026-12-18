@@ -103,7 +103,7 @@ public class AnnotationLoadTests
 
         var only = Assert.Single(tags.GetAll());
         Assert.Equal(shown, only.Key);
-        Assert.Equal(how == "delete" ? new[] { "c" } : ["z", "c"], only.Value.Tags);
+        Assert.Equal(how == "delete" ? (string[])["c"] : ["z", "c"], only.Value.Tags);
         Assert.Equal(["a", "b"], tags.Get(hidden).Tags);
     }
 

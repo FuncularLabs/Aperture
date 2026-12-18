@@ -382,13 +382,14 @@ public class MainWindowTemplateTests
         var xaml = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Aperture.App", "MainWindow.xaml"));
         var tile = TileTemplateText(xaml);
 
-        Assert.Contains("{Binding Thumbnail}", tile); // it's the tile
-        var offenders = new[]
-            {
+        Assert.Contains("{Binding Thumbnail}", tile, StringComparison.Ordinal); // it's the tile
+        string[] forbiddenPatterns =
+            [
                 @"AncestorType=\s*(\{x:Type\s+)?([\w.]+:)?(Main)?Window\b", // through the window
                 @"\{(Static|Dynamic)Resource\s+Vm\}",                        // through the view-model proxy
                 @"\bDataContext\.\w",                                        // an ancestor's view model
-            }
+            ];
+        var offenders = forbiddenPatterns
             .SelectMany(pattern => System.Text.RegularExpressions.Regex.Matches(tile, pattern).Select(m => m.Value))
             .ToList();
         Assert.Empty(offenders);
@@ -441,7 +442,7 @@ public class MainWindowTemplateTests
             Assert.Empty(offenders);
             Assert.False(HasOwnMenu(tile), "a tile has a menu of its own");
             Assert.Equal(5, sizeBindings); // the tile, its picture's width and height, its name line and caption: the inherited size
-            Assert.Contains(bindings, b => b.Binding.Path?.Path == "Thumbnail" && b.Where.Contains("Background")); // the walk reaches the image brush
+            Assert.Contains(bindings, b => b.Binding.Path?.Path == "Thumbnail" && b.Where.Contains("Background", StringComparison.Ordinal)); // the walk reaches the image brush
             window.Close();
         });
     }

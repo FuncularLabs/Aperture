@@ -88,7 +88,7 @@ public static class FolderTree
     private static string FirstSegmentUnder(string dir, string relDir)
     {
         var rest = relDir.Length == 0 ? dir : dir[(relDir.Length + 1)..];
-        var sep = rest.IndexOf(Path.DirectorySeparatorChar);
+        var sep = rest.IndexOf(Path.DirectorySeparatorChar, StringComparison.Ordinal);
         return sep < 0 ? rest : rest[..sep];
     }
 }

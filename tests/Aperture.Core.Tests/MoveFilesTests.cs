@@ -141,8 +141,8 @@ public class MoveFilesTests
                     Assert.Empty(Directory.EnumerateFiles(plain, "*", SearchOption.AllDirectories));
                 Assert.Empty(f.Questions);
                 var summary = Assert.Single(f.Summaries);
-                Assert.Contains($"“Trips{end}”", summary);
-                Assert.Contains("Nothing was moved", summary);
+                Assert.Contains($"“Trips{end}”", summary, StringComparison.Ordinal);
+                Assert.Contains("Nothing was moved", summary, StringComparison.Ordinal);
             }
             finally
             {
@@ -174,13 +174,13 @@ public class MoveFilesTests
 
                 Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
                 Assert.Equal(["t.jpg"], Directory.GetFiles(f.Trips).Select(Path.GetFileName));
-                Assert.DoesNotContain(Directory.EnumerateFiles(f.Trips, "*", SearchOption.AllDirectories), p => !p.EndsWith("t.jpg"));
+                Assert.DoesNotContain(Directory.EnumerateFiles(f.Trips, "*", SearchOption.AllDirectories), p => !p.EndsWith("t.jpg", StringComparison.Ordinal));
                 Assert.Empty(Directory.EnumerateFiles(@"\\?\" + odd, "*", SearchOption.AllDirectories));
                 Assert.Empty(f.Questions);
                 var summary = Assert.Single(f.Summaries);
-                Assert.Contains($"“Trips{end}”", summary);
-                Assert.DoesNotContain("“sub”", summary);
-                Assert.Contains("Nothing was moved", summary);
+                Assert.Contains($"“Trips{end}”", summary, StringComparison.Ordinal);
+                Assert.DoesNotContain("“sub”", summary, StringComparison.Ordinal);
+                Assert.Contains("Nothing was moved", summary, StringComparison.Ordinal);
             }
             finally
             {
@@ -264,8 +264,8 @@ public class MoveFilesTests
             f.MoveTo(f.Outside.Path, "a.jpg");
 
             var question = Assert.Single(f.Questions);
-            Assert.Contains("“Work”", question);
-            Assert.Contains("tags and notes", question);
+            Assert.Contains("“Work”", question, StringComparison.Ordinal);
+            Assert.Contains("tags and notes", question, StringComparison.Ordinal);
             Assert.True(File.Exists(f.Outside.Combine("a.jpg")));
             Assert.NotEqual(f.UiThread, Assert.Single(f.OthersReadOn)); // read off the UI thread
         });
@@ -281,7 +281,7 @@ public class MoveFilesTests
 
             f.MoveTo(f.Outside.Path, "a.jpg");
 
-            Assert.Contains("isn't in any of your libraries", Assert.Single(f.Questions));
+            Assert.Contains("isn't in any of your libraries", Assert.Single(f.Questions), StringComparison.Ordinal);
             Assert.True(File.Exists(f.Photos.Combine("Photos", "a.jpg")));
             Assert.Empty(Directory.GetFiles(f.Outside.Path));
         });
@@ -302,8 +302,8 @@ public class MoveFilesTests
             f.MoveTo(Path.Combine(phone, "Camera"), "a.jpg");
 
             var question = Assert.Single(f.Questions);
-            Assert.Contains("“Phone”", question);
-            Assert.Contains("subfolders", question);
+            Assert.Contains("“Phone”", question, StringComparison.Ordinal);
+            Assert.Contains("subfolders", question, StringComparison.Ordinal);
         });
     }
 
@@ -319,8 +319,8 @@ public class MoveFilesTests
             f.MoveTo(f.Trips, "a.jpg");
 
             var summary = Assert.Single(f.Summaries);
-            Assert.Contains("Moved 1 of 2 files", summary);
-            Assert.Contains("1 — a file or folder of that name is already there", summary); // round 14, N-2
+            Assert.Contains("Moved 1 of 2 files", summary, StringComparison.Ordinal);
+            Assert.Contains("1 — a file or folder of that name is already there", summary, StringComparison.Ordinal); // round 14, N-2
         });
     }
 
@@ -337,8 +337,8 @@ public class MoveFilesTests
             f.MoveTo(f.Trips, "a.jpg");
 
             var summary = Assert.Single(f.Summaries);
-            Assert.Contains("Moved 1 of 2 files", summary);
-            Assert.Contains("1 — no longer on disk", summary);
+            Assert.Contains("Moved 1 of 2 files", summary, StringComparison.Ordinal);
+            Assert.Contains("1 — no longer on disk", summary, StringComparison.Ordinal);
         });
     }
 
@@ -350,11 +350,11 @@ public class MoveFilesTests
         var other = new MoveDestination(MoveDestinationKind.OtherLibrary, @"F:\Work") { LibraryName = "Work" };
         var none = new MoveDestination(MoveDestinationKind.NoLibrary, @"H:\Elsewhere");
 
-        Assert.EndsWith("Move 1 file there? It will leave the view.", MainViewModel.MoveQuestion(notIndexed, 1));
-        Assert.EndsWith("Move 2 files there? They will leave the view.", MainViewModel.MoveQuestion(notIndexed, 2));
+        Assert.EndsWith("Move 1 file there? It will leave the view.", MainViewModel.MoveQuestion(notIndexed, 1), StringComparison.Ordinal);
+        Assert.EndsWith("Move 2 files there? They will leave the view.", MainViewModel.MoveQuestion(notIndexed, 2), StringComparison.Ordinal);
         Assert.Contains("Move 1 file there? It will leave this library, and the tags and notes you gave it here",
-            MainViewModel.MoveQuestion(other, 1));
-        Assert.Contains("Move 3 files there? They won't show in Aperture any more (their tags", MainViewModel.MoveQuestion(none, 3));
+            MainViewModel.MoveQuestion(other, 1), StringComparison.Ordinal);
+        Assert.Contains("Move 3 files there? They won't show in Aperture any more (their tags", MainViewModel.MoveQuestion(none, 3), StringComparison.Ordinal);
         Assert.Null(MainViewModel.MoveQuestion(new MoveDestination(MoveDestinationKind.ThisLibrary, @"C:\Photos"), 1));
     }
 
@@ -368,9 +368,9 @@ public class MoveFilesTests
         var summary = MainViewModel.MoveSummary(
             [M("a.jpg", MoveOutcome.MovedTagsBehind), M("b.jpg", MoveOutcome.Moved), M("c.jpg", MoveOutcome.InUse)], folder)!;
 
-        Assert.StartsWith("Moved 2 of 3 files to “Trips”.", summary);
-        Assert.Contains("1 file moved without its tags and notes", summary);
-        Assert.Contains("• 1 — in use by another program", summary);
+        Assert.StartsWith("Moved 2 of 3 files to “Trips”.", summary, StringComparison.Ordinal);
+        Assert.Contains("1 file moved without its tags and notes", summary, StringComparison.Ordinal);
+        Assert.Contains("• 1 — in use by another program", summary, StringComparison.Ordinal);
         Assert.Equal("Moved 1 of 1 file to “Trips”.\n\n1 file moved without its tags and notes: the library couldn't be "
                      + "written, so they stay under the old path.",
             MainViewModel.MoveSummary([M("a.jpg", MoveOutcome.MovedTagsBehind)], folder));
@@ -383,9 +383,9 @@ public class MoveFilesTests
         var folder = @"E:\Photos";
         var summary = MainViewModel.MoveSummary([new FileMove(@"C:\Photos\a.jpg", folder + @"\a.jpg", MoveOutcome.CantStayEncrypted)], folder);
 
-        Assert.Contains("• 1 — encrypted, and that drive can't keep files encrypted", summary);
+        Assert.Contains("• 1 — encrypted, and that drive can't keep files encrypted", summary, StringComparison.Ordinal);
         Assert.Contains("• 1 — not reached: Aperture stopped the move", // round 5, F-8 (e)
-            MainViewModel.MoveSummary([new FileMove(@"C:\Photos\b.jpg", folder + @"\b.jpg", MoveOutcome.Stopped)], folder));
+            MainViewModel.MoveSummary([new FileMove(@"C:\Photos\b.jpg", folder + @"\b.jpg", MoveOutcome.Stopped)], folder), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -71,7 +71,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // Folder-tree nodes the user left expanded ("rootId|relDir"). Null means nothing has ever been
     // saved, which is what makes a fresh install differ from "the user collapsed everything".
     private HashSet<string>? _expandedFolders;
-    private HashSet<string> _subtreeFolders = new(StringComparer.OrdinalIgnoreCase); // Show everything inside (0.9.4 item 10)
+    private readonly HashSet<string> _subtreeFolders = new(StringComparer.OrdinalIgnoreCase); // Show everything inside (0.9.4 item 10)
     private bool _restoringExpansion;
 
     // Folder navigation: null root = home (all included roots).
@@ -928,7 +928,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         if (string.IsNullOrWhiteSpace(tag))
             return;
-        var clause = tag.Contains(' ') ? $"tag:\"{tag}\"" : $"tag:{tag}";
+        var clause = tag.Contains(' ', StringComparison.Ordinal) ? $"tag:\"{tag}\"" : $"tag:{tag}";
         var current = _searchInput.TrimEnd();
         SearchInput = current.Length == 0 ? clause : $"{current} {clause}";
         CommitSearch(); // apply the picked tag immediately
@@ -1221,7 +1221,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     internal Action<string> OpenInExplorer { get; set; } = path =>
     {
-        try { Process.Start(new ProcessStartInfo("explorer.exe", path.Contains(' ') ? $"\"{path}\"" : path) { UseShellExecute = true }); }
+        try { Process.Start(new ProcessStartInfo("explorer.exe", path.Contains(' ', StringComparison.Ordinal) ? $"\"{path}\"" : path) { UseShellExecute = true }); }
         catch { }
     };
     public ICommand CyclePreviewCommand { get; }
@@ -3400,31 +3400,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     private static string GetDir(string relPath) => Path.GetDirectoryName(relPath) ?? "";
-
-    private void BuildBreadcrumb()
-    {
-        Breadcrumb.Clear();
-        Breadcrumb.Add(new BreadcrumbVm { Label = "Home", RootId = null, RelDir = "" });
-
-        if (_location.RootId is { } rootId)
-        {
-            var alias = Roots.FirstOrDefault(r => r.Id == rootId)?.Alias ?? "…";
-            Breadcrumb.Add(new BreadcrumbVm { Label = alias, RootId = rootId, RelDir = "" });
-
-            if (_location.RelDir.Length > 0)
-            {
-                var accumulated = "";
-                foreach (var part in _location.RelDir.Split(Path.DirectorySeparatorChar))
-                {
-                    accumulated = accumulated.Length == 0 ? part : Path.Combine(accumulated, part);
-                    Breadcrumb.Add(new BreadcrumbVm { Label = part, RootId = rootId, RelDir = accumulated });
-                }
-            }
-        }
-
-        for (var i = 0; i < Breadcrumb.Count; i++)
-            Breadcrumb[i].IsLast = i == Breadcrumb.Count - 1;
-    }
 
     /// <summary>
     /// The pooled tile for this row when it is still current (same item, unchanged file mtime), else a

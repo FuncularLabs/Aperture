@@ -73,11 +73,11 @@ public class DependencyAdvisoryTests
             if (library.Value.GetProperty("type").GetString() != "package")
                 continue;
 
-            var slash = library.Name.IndexOf('/');
+            var slash = library.Name.IndexOf('/', StringComparison.Ordinal);
             Assert.True(slash > 0, "unexpected library key " + library.Name);
             var id = library.Name[..slash];
             var text = library.Name[(slash + 1)..];
-            var dash = text.IndexOf('-');
+            var dash = text.IndexOf('-', StringComparison.Ordinal);
             if (dash >= 0) text = text[..dash]; // prerelease label
 
             Assert.True(Version.TryParse(text, out var version), $"unparseable version in '{library.Name}'");

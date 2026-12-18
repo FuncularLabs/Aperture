@@ -101,7 +101,7 @@ public class OnScreenTests
             var all = OnScreen.Watch(_ => true);
             var none = OnScreen.Watch(_ => false);
             ShowsAWindowOffScreen(); // shown while the dispatcher runs, and closed again before the watches stop
-            Assert.StartsWith("showed Window at (", all.Stop());
+            Assert.StartsWith("showed Window at (", all.Stop(), StringComparison.Ordinal);
             Assert.Null(none.Stop());
 
             var window = OffScreenWindow();
@@ -109,7 +109,7 @@ public class OnScreenTests
             {
                 var stopped = OnScreen.Watch(_ => true);
                 window.Show();
-                Assert.StartsWith("showed Window at (", stopped.Stop()); // it looks once more as it stops
+                Assert.StartsWith("showed Window at (", stopped.Stop(), StringComparison.Ordinal); // it looks once more as it stops
             }
             finally
             {
@@ -130,7 +130,7 @@ public class OnScreenTests
             {
                 var all = OnScreen.Watch(_ => true);
                 Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(100));
-                Assert.StartsWith("showed Border at (", all.Stop());
+                Assert.StartsWith("showed Border at (", all.Stop(), StringComparison.Ordinal);
                 Assert.True(IsWindowVisible(popup.Handle));
                 Assert.False(OnScreen.Shown(popup.Handle)); // shown, off every monitor
                 Assert.Equal(IntPtr.Zero, OnScreen.ActiveWindow());
@@ -263,18 +263,18 @@ public class OnScreenTests
                 plain.Close();
             }
         }));
-        Assert.Contains("showed Window, which Windows can activate", failed.Message);
+        Assert.Contains("showed Window, which Windows can activate", failed.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public void ATestThatShowedSomethingOnAMonitor_Fails_AndSaysWhatElseFailed()
     {
         var failed = Assert.Throws<Xunit.Sdk.XunitException>(() => Sta.Run(ShowsAWindowOffScreen, shown: _ => true));
-        Assert.Contains("showed Window at (", failed.Message);
+        Assert.Contains("showed Window at (", failed.Message, StringComparison.Ordinal);
         Assert.Null(failed.InnerException);
         var activated = Assert.Throws<Xunit.Sdk.XunitException>(() =>
             Sta.Run(ShowsAWindowOffScreen, shown: _ => false, active: () => (IntPtr)1));
-        Assert.Contains("activated a window", activated.Message);
+        Assert.Contains("activated a window", activated.Message, StringComparison.Ordinal);
 
         Sta.Run(ShowsAWindowOffScreen, shown: _ => false);
         Sta.Run(ShowsAWindowOffScreen); // off screen: the suite's own look passes it

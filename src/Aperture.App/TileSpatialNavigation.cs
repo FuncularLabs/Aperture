@@ -85,7 +85,7 @@ internal static class TileSpatialNavigation
     {
         var columns = FitColumns(availableWidth, slotWidth);
         slotWidth = Math.Max(1, slotWidth);
-        tileWidth = Math.Max(1, tileWidth);
+        _ = tileWidth;
         var unused = Math.Max(0, availableWidth - columns * slotWidth);
         var outer = unused / (columns + 1);
         var xs = new double[columns];

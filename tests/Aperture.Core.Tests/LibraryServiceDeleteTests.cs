@@ -26,7 +26,7 @@ public class LibraryServiceDeleteTests
         {
             Recycled.Add(recycle);
             Entered.Set();
-            Hold?.Wait(TimeSpan.FromSeconds(30));
+            Hold?.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
             var results = new List<ShellItemResult>();
             foreach (var path in paths)
             {
