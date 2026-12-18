@@ -128,8 +128,8 @@ public class ProgramCopyTests
         {
             var ex = Assert.ThrowsAny<IOException>(
                 () => RegistrationService.CopyProgram(exe, dst.Combine("Aperture.exe")));
-            Assert.Contains("Couldn't copy e_sqlite3.dll", ex.Message);
-            Assert.Contains("the program file was not replaced", ex.Message);
+            Assert.Contains("Couldn't copy e_sqlite3.dll", ex.Message, StringComparison.Ordinal);
+            Assert.Contains("the program file was not replaced", ex.Message, StringComparison.Ordinal);
             Assert.NotNull(ex.InnerException);
         }
 
@@ -152,8 +152,8 @@ public class ProgramCopyTests
             exe, dst.Combine("Aperture.exe"),
             copy: (from, to) => copies.Add(Path.GetFileName(to)) /* writes nothing */));
 
-        Assert.Contains("libSkiaSharp.dll", ex.Message);
-        Assert.Contains("did not land", ex.Message);
+        Assert.Contains("libSkiaSharp.dll", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("did not land", ex.Message, StringComparison.Ordinal);
         Assert.Equal(["libSkiaSharp.dll"], copies); // the exe copy was never attempted
         Assert.Equal("old exe", File.ReadAllText(dst.Combine("Aperture.exe")));
     }

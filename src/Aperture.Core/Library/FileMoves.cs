@@ -303,7 +303,7 @@ public sealed class FileMoves(ApertureDatabase database)
     public static string AsPathCallsSpellIt(string shellPath)
     {
         var path = WithoutPrefix(shellPath);
-        if (!path.Contains('~'))
+        if (!path.Contains('~', StringComparison.Ordinal))
             return path;
         // Each name as it is on the disk, read through \\?\, which takes every name as written: GetFullPath read away a long
         // name's trailing dot before it read the short names, so "Trips." (no short name) beside short ones was spelt "Trips"
@@ -559,29 +559,30 @@ public sealed class FileMoves(ApertureDatabase database)
     // reused, so they never show for another file, and the cache's own pruning takes them in time (round 3, N-1).
     private static void DeleteThumbnailsBriefly(ApertureDatabase database, long itemId)
     {
-        SqliteConnection? connection = null;
         try
         {
-            connection = database.OpenThumbnails();
-            connection.DefaultTimeout = 1;
-            using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA busy_timeout=0; DELETE FROM thumbs WHERE item_id = @id;";
-            command.Parameters.AddWithValue("@id", itemId);
-            command.ExecuteNonQuery();
+            using var connection = database.OpenThumbnails();
+            try
+            {
+                connection.DefaultTimeout = 1;
+                using var command = connection.CreateCommand();
+                command.CommandText = "PRAGMA busy_timeout=0; DELETE FROM thumbs WHERE item_id = @id;";
+                command.Parameters.AddWithValue("@id", itemId);
+                command.ExecuteNonQuery();
+            }
+            finally
+            {
+                ResetBusyTimeout(connection);
+            }
         }
         catch (Exception)
         {
             // Busy or broken: best effort.
         }
-        finally
-        {
-            if (connection is not null)
-                Release(connection);
-        }
     }
 
     // Back to the pool as ApertureDatabase gives it: this one's busy timeout was changed for the write.
-    private static void Release(SqliteConnection connection)
+    private static void ResetBusyTimeout(SqliteConnection connection)
     {
         try
         {
@@ -593,6 +594,11 @@ public sealed class FileMoves(ApertureDatabase database)
         {
             // A connection that can't run a pragma is broken; disposing it below is all that's left.
         }
+    }
+
+    private static void Release(SqliteConnection connection)
+    {
+        ResetBusyTimeout(connection);
         connection.Dispose();
     }
 
@@ -651,7 +657,7 @@ public sealed class FileMoves(ApertureDatabase database)
 
     private Rekey BeginRekey(string from, string to, ItemMove? item, bool wait)
     {
-        var connection = database.OpenMetadata();
+        SqliteConnection? connection = database.OpenMetadata();
         try
         {
             // Bounded both ways: SQLite's own wait, and the driver's retries (its default timeout is 30 s; 1 s at least).
@@ -710,12 +716,15 @@ public sealed class FileMoves(ApertureDatabase database)
                 row.Parameters.AddWithValue("@name", Path.GetFileName(item.ToRelPath));
                 row.ExecuteNonQuery();
             }
-            return new Rekey(database, connection, transaction, staleId);
+            var rekey = new Rekey(database, connection, transaction, staleId);
+            connection = null;
+            return rekey;
         }
-        catch
+        finally
         {
-            Release(connection);
-            throw;
+            if (connection is not null)
+                ResetBusyTimeout(connection);
+            connection?.Dispose();
         }
     }
 

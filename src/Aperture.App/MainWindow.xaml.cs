@@ -242,7 +242,6 @@ public partial class MainWindow : Window
 
     private const int SW_SHOWNORMAL = 1;
     private const int SW_SHOWMINIMIZED = 2;
-    private const int SW_SHOWMAXIMIZED = 3;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WINDOWPLACEMENT
@@ -1331,7 +1330,7 @@ public partial class MainWindow : Window
             {
                 MoveToItem.Items.Add(new System.Windows.Controls.MenuItem
                 {
-                    Header = choice.Label.Replace("_", "__"), // a menu header's _ marks an access key
+                    Header = choice.Label.Replace("_", "__", StringComparison.Ordinal), // a menu header's _ marks an access key
                     ToolTip = choice.Path,
                     Command = vm.MoveToFolderCommand,
                     CommandParameter = new MoveToChoice(tile, choice.Path),

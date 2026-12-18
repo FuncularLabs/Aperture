@@ -227,7 +227,7 @@ public class LocalDateTests : IDisposable
         using var library = new LibraryService(data.Path);
         var tile = new TileVm(FileTimed("screen.png", On14(20, 44), Odd), new ThumbnailService(library), "{name}", Annotation.Empty);
 
-        Assert.Contains("2026-11-14 20:44", tile.Tooltip);
+        Assert.Contains("2026-11-14 20:44", tile.Tooltip, StringComparison.Ordinal);
         Assert.Equal("2026-11-14 20:44", MainViewModel.BuildExif(tile).Single(r => r.Label == "Taken").Value);
     }
 

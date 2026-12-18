@@ -471,7 +471,7 @@ public sealed class CatalogRegistry
         // any path to this folder, in any process — delete nothing at all; otherwise none can open it meanwhile.
         // DeleteOnClose removes the lock file itself once the rest are gone.
         var lockFile = Path.Combine(dir, ApertureDatabase.LockFileName);
-        FileStream exclusive;
+        FileStream? exclusive = null;
         try
         {
             beforeLock?.Invoke();
@@ -480,12 +480,14 @@ public sealed class CatalogRegistry
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException io && (InUse(io) || FolderIsReachable(dir)))
         {
+            exclusive?.Dispose();
             // Nothing deleted: the library is open somewhere (its lock is held), this user may not create the lock
             // file, or some other error in a folder that's still there (a write-protected disk). Name what's left.
             return [.. CatalogFileNames.Append(ApertureDatabase.LockFileName).Select(n => Path.Combine(dir, n)).Where(File.Exists)];
         }
         catch (IOException)
         {
+            exclusive?.Dispose();
             return null; // the folder went out of reach (not found, or a path or network error): nothing deleted
         }
 
@@ -566,7 +568,10 @@ public sealed class CatalogRegistry
                 {
                     try
                     {
+                        mutex?.Dispose();
+#pragma warning disable CA2000 // Disposed in catch/finally and before loop reassignment above.
                         mutex = new Mutex(false, MutexName);
+#pragma warning restore CA2000
                         var left = LockTimeout - waited.Elapsed;
                         owned = mutex.WaitOne(left > TimeSpan.Zero ? left : TimeSpan.Zero);
                         break;

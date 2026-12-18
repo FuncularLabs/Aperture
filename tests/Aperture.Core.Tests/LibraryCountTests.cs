@@ -150,7 +150,7 @@ public class LibraryCountTests
         Assert.Equal(stamp, File.GetLastWriteTimeUtc(db));
         // Nothing new beside it but SQLite's own working files, which any open of the library makes (review R1-A6).
         var added = Directory.GetFiles(data.Path).Select(Path.GetFileName).Where(n => !files.Contains(n!)).ToList();
-        Assert.All(added, n => Assert.Contains(n, new[] { "aperture.db-wal", "aperture.db-shm" }));
+        Assert.All(added, n => Assert.Contains(n, (string[])["aperture.db-wal", "aperture.db-shm"]));
     }
 
     [Fact]

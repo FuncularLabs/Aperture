@@ -19,7 +19,7 @@ public class LibraryServiceMoveTests
         foreach (var name in new[] { "a.jpg", "b.jpg", "c.jpg" })
             TestImages.Write(photos.Combine("from", name), 32, 24);
         TestImages.Write(photos.Combine("to", "b.jpg"), 32, 24); // b's name is taken there
-        var library = new LibraryService(data.Path);
+        using var library = new LibraryService(data.Path);
         library.SaveAnnotation(photos.Combine("from", "a.jpg"), ["trip"], "");
 
         var moves = await library.MoveFilesAsync(
@@ -41,7 +41,7 @@ public class LibraryServiceMoveTests
         foreach (var file in files)
             TestImages.Write(file, 32, 24);
         Directory.CreateDirectory(photos.Combine("to"));
-        var library = new LibraryService(data.Path);
+        using var library = new LibraryService(data.Path);
         var caller = Environment.CurrentManagedThreadId; // blocked below while the first file moves
         using var first = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
@@ -114,7 +114,7 @@ public class LibraryServiceMoveTests
         using var photos = new TempDir();
         TestImages.Write(photos.Combine("a.jpg"), 32, 24);
         Directory.CreateDirectory(photos.Combine("Trips"));
-        var library = new LibraryService(data.Path);
+        using var library = new LibraryService(data.Path);
         var root = library.AddRoot(photos.Path, "Photos");
         library.IndexRoot(root);
         var id = library.GetUnion().Single().Item.Id;
@@ -134,7 +134,7 @@ public class LibraryServiceMoveTests
     public async Task AMove_AfterShutdown_IsRefused()
     {
         using var data = new TempDir();
-        var library = new LibraryService(data.Path);
+        using var library = new LibraryService(data.Path);
         await library.ShutdownAsync();
 
         Assert.Throws<ObjectDisposedException>(() => { _ = library.MoveFilesAsync([@"C:\x.jpg"], @"C:\y"); });
@@ -157,7 +157,7 @@ public class LibraryServiceMoveTests
     {
         using var data = new TempDir();
         using var photos = new TempDir();
-        var library = new LibraryService(data.Path);
+        using var library = new LibraryService(data.Path);
         var root = library.AddRoot(photos.Path, "Photos");
 
         Assert.False(library.IsWatching(root.Id));

@@ -41,7 +41,7 @@ public class IndexRunsTests : IDisposable
         runs.Report(run, P(3, 9, onlineOnly: 2));
 
         Assert.Equal("Indexing Photos: 3 of 9 files", runs.Lines(Alias).Headline);
-        Assert.EndsWith("2 of the files are online-only, so each one is downloaded as it's indexed.", runs.Lines(Alias).Note);
+        Assert.EndsWith("2 of the files are online-only, so each one is downloaded as it's indexed.", runs.Lines(Alias).Note, StringComparison.Ordinal);
         runs.End(run);
         Assert.Equal(0, runs.Count);
     }
@@ -73,7 +73,7 @@ public class IndexRunsTests : IDisposable
         var (headline, note) = runs.Lines(Alias);
 
         Assert.Equal("Indexing 2 folders…", headline);
-        Assert.EndsWith("5 of the files are online-only, so each one is downloaded as it's indexed.", note);
+        Assert.EndsWith("5 of the files are online-only, so each one is downloaded as it's indexed.", note, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -147,8 +147,8 @@ public class SameFileTests : IDisposable
         // And reported in words. The raw text here is "The process cannot access the
         // file because it is being used by another process" — which names no file at
         // all, so it can't be acted on. The portable flow already replaces it.
-        Assert.DoesNotContain("used by another process", ex.Message);
-        Assert.Contains("Nothing has changed", ex.Message);
+        Assert.DoesNotContain("used by another process", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Nothing has changed", ex.Message, StringComparison.Ordinal);
         Assert.IsAssignableFrom<IOException>(ex.InnerException);   // still diagnosable
     }
 
@@ -183,12 +183,12 @@ public class SameFileTests : IDisposable
         Assert.Equal("the verified new version", File.ReadAllText(staged));
         // And it must not blame a race for a missing program: closing windows can't
         // produce an exe that isn't there.
-        Assert.DoesNotContain("Close the other windows", ex.Message);
-        Assert.Contains("no Aperture program file", ex.Message);
+        Assert.DoesNotContain("Close the other windows", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("no Aperture program file", ex.Message, StringComparison.Ordinal);
         // A sibling's own recovery can hold the gap for ~600ms, so this must not give
         // up first and announce a missing program while the window next door is putting
         // one back — and where it does give up, it says that is a possibility.
-        Assert.Contains("wait a moment and try again", ex.Message);
+        Assert.Contains("wait a moment and try again", ex.Message, StringComparison.Ordinal);
     }
 
     // ---- the instant when nothing sits at `target` ----
@@ -243,9 +243,9 @@ public class SameFileTests : IDisposable
         var ex = Assert.Throws<InvalidOperationException>(
             () => UpdateService.PutSomethingBack(target, parked, staged));
 
-        Assert.Contains("app.exe.old", ex.Message);
-        Assert.Contains("staged.exe", ex.Message);
-        Assert.Contains("rename", ex.Message);
+        Assert.Contains("app.exe.old", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("staged.exe", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("rename", ex.Message, StringComparison.Ordinal);
         // Nothing was lost, which is what makes the instructions followable.
         Assert.True(File.Exists(parked) && File.Exists(staged));
     }
@@ -292,7 +292,7 @@ public class SameFileTests : IDisposable
         var ex = Assert.Throws<InvalidOperationException>(
             () => UpdateService.PutSomethingBack(target, parked, staged));
 
-        Assert.Contains("not the version that was just downloaded and verified", ex.Message);
+        Assert.Contains("not the version that was just downloaded and verified", ex.Message, StringComparison.Ordinal);
         // Nothing touched: no unverified binary promoted, no working one destroyed.
         Assert.Equal("some other build entirely", File.ReadAllText(target));
         Assert.Equal("the version they were running", File.ReadAllText(parked));
@@ -314,8 +314,8 @@ public class SameFileTests : IDisposable
         var ex = Assert.Throws<InvalidOperationException>(
             () => UpdateService.PutSomethingBack(target, parked, staged));
 
-        Assert.Contains("couldn't read the two files to compare them", ex.Message);
-        Assert.DoesNotContain("not the version that was just downloaded", ex.Message);
+        Assert.Contains("couldn't read the two files to compare them", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("not the version that was just downloaded", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -333,8 +333,8 @@ public class SameFileTests : IDisposable
         var ex = Assert.Throws<InvalidOperationException>(
             () => UpdateService.PutSomethingBack(target, parked, staged));
 
-        Assert.Contains("couldn't read the two files", ex.Message);
-        Assert.DoesNotContain("not the version that was just downloaded", ex.Message);
+        Assert.Contains("couldn't read the two files", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("not the version that was just downloaded", ex.Message, StringComparison.Ordinal);
         Assert.Equal("the verified new version", File.ReadAllText(staged));
     }
 
@@ -378,7 +378,7 @@ public class SameFileTests : IDisposable
                 }
                 catch (InvalidOperationException ex)
                 {
-                    Assert.DoesNotContain("not the version that was just downloaded", ex.Message);
+                    Assert.DoesNotContain("not the version that was just downloaded", ex.Message, StringComparison.Ordinal);
                 }
             }
         }
@@ -503,7 +503,7 @@ public class SameFileTests : IDisposable
         // Share Read, not None: the move needs delete access and so fails, but the file
         // stays readable — which is what a scanner holding it actually looks like, and
         // what lets the byte comparison run at all.
-        var scanner = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var scanner = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
             UpdateService.SwapInPlace(target, staged, () => parked, (t, p, s) =>
@@ -517,7 +517,7 @@ public class SameFileTests : IDisposable
                 return UpdateService.PutSomethingBack(t, p, s);   // the real judgement
             }));
 
-        Assert.Contains(Path.GetFileName(staged), ex.Message);
+        Assert.Contains(Path.GetFileName(staged), ex.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(staged), "the message names this file — it must be there");
         Assert.Equal("the verified new version", File.ReadAllText(staged));
         Assert.True(File.Exists(parked), "and so is this one");
@@ -532,7 +532,7 @@ public class SameFileTests : IDisposable
         var target = Write("app.exe", "the working version");
         var staged = Write("staged.exe", "the new version");
         var parked = target + ".old";
-        var scanner = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var scanner = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
 
         Assert.Throws<InvalidOperationException>(() =>
             UpdateService.SwapInPlace(target, staged, () => parked, (t, p, s) =>
@@ -653,7 +653,7 @@ public class SameFileTests : IDisposable
         var chosen = UpdateService.ChooseParkingName(target);
 
         Assert.NotEqual(stuck, chosen);
-        Assert.StartsWith(stuck + "-", chosen);
+        Assert.StartsWith(stuck + "-", chosen, StringComparison.Ordinal);
         Assert.True(File.Exists(stuck), "the window still running it keeps its image");
         // And the swap it enables actually works.
         var staged = Write("staged.exe", "the new version");
@@ -728,7 +728,7 @@ public class SameFileTests : IDisposable
             var chosen = UpdateService.ChooseParkingName(target);
 
             Assert.False(File.Exists(chosen), "the fallback must not be a name already taken");
-            Assert.StartsWith(Path.Combine(_dir, "app.exe.old"), chosen);   // still swept
+            Assert.StartsWith(Path.Combine(_dir, "app.exe.old"), chosen, StringComparison.Ordinal);   // still swept
             // And it works, which is the only thing that matters at this point.
             var staged = Write("staged.exe", "the new version");
             UpdateService.SwapInPlace(target, staged, chosen);
@@ -791,8 +791,8 @@ public class SameFileTests : IDisposable
         var ex = Assert.Throws<InvalidOperationException>(
             () => UpdateService.SwapInPlace(target, staged, () => stuck));
 
-        Assert.DoesNotContain("Cannot create a file", ex.Message);
-        Assert.Contains("Close the other windows", ex.Message);
+        Assert.DoesNotContain("Cannot create a file", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("Close the other windows", ex.Message, StringComparison.Ordinal);
         // And the install is exactly as it was.
         Assert.Equal("current", File.ReadAllText(target));
         Assert.False(File.Exists(staged), "nothing was swapped, so the staged copy is litter");
@@ -875,8 +875,8 @@ public class SameFileTests : IDisposable
         var msg = UpdateService.ParkFailureMessage(
             target, new IOException("in use", unchecked((int)0x80070020)));
 
-        Assert.Contains("has " + target + " open", msg);
-        Assert.DoesNotContain("Close the other windows", msg);
+        Assert.Contains("has " + target + " open", msg, StringComparison.Ordinal);
+        Assert.DoesNotContain("Close the other windows", msg, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -893,9 +893,9 @@ public class SameFileTests : IDisposable
         var target = Write("app.exe", "present, and irrelevant to this arm");
         var msg = UpdateService.ParkFailureMessage(target, new UnauthorizedAccessException("x"));
 
-        Assert.Contains("security product", msg);
-        Assert.Contains(target, msg);                       // the raw one has no path at all
-        Assert.DoesNotContain("Close the other windows", msg);
+        Assert.Contains("security product", msg, StringComparison.Ordinal);
+        Assert.Contains(target, msg, StringComparison.Ordinal);                       // the raw one has no path at all
+        Assert.DoesNotContain("Close the other windows", msg, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -905,11 +905,11 @@ public class SameFileTests : IDisposable
         var gone = Path.Combine(_dir, "vanished.exe");
         var raced = new IOException("x", unchecked((int)0x800700B7));
 
-        Assert.Contains("Close the other windows", UpdateService.ParkFailureMessage(there, raced));
+        Assert.Contains("Close the other windows", UpdateService.ParkFailureMessage(there, raced), StringComparison.Ordinal);
         // Nothing at the path: closing windows cannot conjure a program file.
         var missing = UpdateService.ParkFailureMessage(gone, raced);
-        Assert.DoesNotContain("Close the other windows", missing);
-        Assert.Contains("wait a moment and try again", missing);
+        Assert.DoesNotContain("Close the other windows", missing, StringComparison.Ordinal);
+        Assert.Contains("wait a moment and try again", missing, StringComparison.Ordinal);
     }
 
     [Theory]

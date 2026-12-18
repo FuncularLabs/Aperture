@@ -4,12 +4,12 @@ Rules enforced by the compiler and analyzers live in `Directory.Build.props` and
 
 ## Glossary (one term per concept)
 
-- **library**: An opened root folder together with its SQLite metadata and thumbnail store.
+- **library**: The catalog data directory holding its SQLite metadata and thumbnail store (a **root** is a photo folder inside it).
 - **root**: A top-level folder added to Aperture.
 - **row**: A single media item record in the library or view.
 - **annotation**: User-authored metadata on a row — tags and notes.
 - **camera stamp**: A camera-generated filename prefix/counter pattern (for example `IMG_0001` or `SAM_0001`) parsed by `FileNameStamp`.
-- **kept-out row**: A row excluded from the active view or library filter.
+- **kept-out row**: A delete's rows held out of reads and counts until that delete settles.
 
 ## Test windows
 

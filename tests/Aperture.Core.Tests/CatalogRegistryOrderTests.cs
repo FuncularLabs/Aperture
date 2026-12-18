@@ -157,7 +157,7 @@ public class CatalogRegistryOrderTests
 
         Assert.Equal(["a", "b"], registry.List().Select(c => c.Id)); // every library still listed
         Assert.Null(registry.QuarantinedFile);                         // and the file not set aside
-        Assert.Equal(order.Contains("\"b\"") ? ["b", "a"] : [], registry.Order ?? []); // only the ids in it are kept
+        Assert.Equal(order.Contains("\"b\"", StringComparison.Ordinal) ? ["b", "a"] : [], registry.Order ?? []); // only the ids in it are kept
     }
 
     [Fact]

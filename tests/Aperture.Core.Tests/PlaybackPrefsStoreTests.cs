@@ -50,7 +50,7 @@ public class PlaybackPrefsStoreTests
         new PlaybackPrefsStore(path).Save(new PlaybackPrefs(Muted: true, Volume: 0.5, Loop: true));
 
         Assert.Equal(new PlaybackPrefs(true, 0.5, true), new PlaybackPrefsStore(path).Load());
-        Assert.Contains("\"loop\":true", File.ReadAllText(path));
+        Assert.Contains("\"loop\":true", File.ReadAllText(path), StringComparison.Ordinal);
     }
 
     [Fact]

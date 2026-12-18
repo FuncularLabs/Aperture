@@ -10,7 +10,7 @@ public class RootWatcherTests
     {
         using var lib = new TempDir();
         var fired = 0;
-        var settled = new ManualResetEventSlim(false);
+        using var settled = new ManualResetEventSlim(false);
 
         using var watcher = new RootWatcher(lib.Path, debounceMs: 300);
         watcher.Changed += (_, _) =>

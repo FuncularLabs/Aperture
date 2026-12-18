@@ -438,12 +438,14 @@ public sealed class LibraryService : IDisposable
             ObjectDisposedException.ThrowIf(_shuttingDown, this);
             IndexStarting?.Invoke(root);
 
-            var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, ct);
             progress = WrapIndexProgress?.Invoke(root, progress) ?? progress;
             // The token is observed inside IndexRoot (per-file + per-batch); it is deliberately NOT passed
             // to Task.Run, so the delegate always runs its finally and disposes the linked source — a
             // pre-cancelled Task.Run would skip the body and leak it.
             var includeVideos = Settings.Current.IncludeVideos;
+#pragma warning disable CA2000 // Disposed in the Task.Run finally block below.
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, ct);
+#pragma warning restore CA2000
             var task = Task.Run(async () =>
             {
                 try
@@ -484,9 +486,11 @@ public sealed class LibraryService : IDisposable
         lock (_indexLock)
         {
             ObjectDisposedException.ThrowIf(_shuttingDown, this);
-            var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, ct);
             var moves = new FileMoves(_db);
             ConfigureMoves?.Invoke(moves);
+#pragma warning disable CA2000 // Disposed in the Task.Run finally block below.
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, ct);
+#pragma warning restore CA2000
             var task = Task.Run<IReadOnlyList<FileMove>>(() =>
             {
                 try
@@ -565,7 +569,9 @@ public sealed class LibraryService : IDisposable
         lock (_indexLock)
         {
             ObjectDisposedException.ThrowIf(_shuttingDown, this);
+#pragma warning disable CA2000 // Disposed in the Task.Run finally block below.
             var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, ct);
+#pragma warning restore CA2000
             var task = Task.Run(() =>
             {
                 try

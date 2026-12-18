@@ -171,7 +171,7 @@ public class MoveRecentTests
 
             f.PickAndMove(f.Trips, "a.jpg");
 
-            Assert.StartsWith("Moved 1 of 2 files", Assert.Single(f.Summaries));
+            Assert.StartsWith("Moved 1 of 2 files", Assert.Single(f.Summaries), StringComparison.Ordinal);
             Assert.Equal([f.Trips], f.History);
         });
     }
@@ -197,7 +197,7 @@ public class MoveRecentTests
             f.MoveToRecent(f.Outside.Path, "a.jpg");
 
             Assert.Equal(0, f.Picked);
-            Assert.Contains("isn't in any of your libraries", Assert.Single(f.Questions)); // 0.9.2 M2's question
+            Assert.Contains("isn't in any of your libraries", Assert.Single(f.Questions), StringComparison.Ordinal); // 0.9.2 M2's question
             Assert.True(File.Exists(Path.Combine(f.Outside.Path, "a.jpg")));
             Assert.Equal(2, f.Store.Current.MoveDestinations.Single().Uses);
         });
@@ -599,7 +599,7 @@ public class MoveRecentTests
             f.MoveToRecent(paris, "a.jpg");
 
             Assert.Empty(f.History);
-            Assert.Contains("isn't there any more", Assert.Single(f.Summaries));
+            Assert.Contains("isn't there any more", Assert.Single(f.Summaries), StringComparison.Ordinal);
         });
     }
 
@@ -625,8 +625,8 @@ public class MoveRecentTests
             f.MoveToRecent(going, "a.jpg");
 
             var summary = Assert.Single(f.Summaries);
-            Assert.StartsWith("Moved 1 of 2 files", summary);
-            Assert.Contains("• 1 — the folder isn't there any more", summary);
+            Assert.StartsWith("Moved 1 of 2 files", summary, StringComparison.Ordinal);
+            Assert.Contains("• 1 — the folder isn't there any more", summary, StringComparison.Ordinal);
             Assert.Empty(f.History);
         });
     }
@@ -650,9 +650,9 @@ public class MoveRecentTests
             f.PickAndMove(away, "a.jpg");
 
             var summary = Assert.Single(f.Summaries);
-            Assert.Contains("• 1 — no longer on disk", summary);
-            Assert.Contains("• 1 — the folder can't be reached right now (its drive or share may be away)", summary);
-            Assert.DoesNotContain("isn't there any more", summary);
+            Assert.Contains("• 1 — no longer on disk", summary, StringComparison.Ordinal);
+            Assert.Contains("• 1 — the folder can't be reached right now (its drive or share may be away)", summary, StringComparison.Ordinal);
+            Assert.DoesNotContain("isn't there any more", summary, StringComparison.Ordinal);
         });
     }
 
@@ -847,7 +847,7 @@ public class MoveRecentTests
             f.MoveToRecent(going, "a.jpg");
 
             Assert.Equal(1, calls);
-            Assert.Contains("isn't there any more", Assert.Single(f.Summaries));
+            Assert.Contains("isn't there any more", Assert.Single(f.Summaries), StringComparison.Ordinal);
             Assert.Empty(f.History);
         });
     }
@@ -866,7 +866,7 @@ public class MoveRecentTests
             f.MoveToRecent(going, "a.jpg");
 
             Assert.Empty(f.History);
-            Assert.Contains("isn't there any more", Assert.Single(f.Summaries));
+            Assert.Contains("isn't there any more", Assert.Single(f.Summaries), StringComparison.Ordinal);
         });
     }
 

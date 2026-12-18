@@ -77,11 +77,22 @@ public sealed class SingleInstance : IDisposable
     public static SingleInstanceClaim TryClaim(string name, Action activate, out SingleInstance? instance)
     {
         instance = null;
-        EventWaitHandle handle;
+        EventWaitHandle? handle = null;
         bool createdNew;
         try
         {
             handle = new EventWaitHandle(false, EventResetMode.AutoReset, name, out createdNew);
+            if (createdNew)
+            {
+                instance = new SingleInstance(handle, activate);
+                handle = null;
+                return SingleInstanceClaim.Claimed;
+            }
+
+            // Windows lets only the foreground process put a window in front; this launch is it, so pass that on.
+            AllowSetForegroundWindow(AnyProcess);
+            handle.Set();
+            return SingleInstanceClaim.AlreadyRunning;
         }
         catch (UnauthorizedAccessException)
         {
@@ -91,20 +102,10 @@ public sealed class SingleInstance : IDisposable
         {
             return SingleInstanceClaim.Claimed; // the name belongs to something that isn't an event: start unguarded
         }
-
-        if (createdNew)
+        finally
         {
-            instance = new SingleInstance(handle, activate);
-            return SingleInstanceClaim.Claimed;
+            handle?.Dispose();
         }
-
-        using (handle)
-        {
-            // Windows lets only the foreground process put a window in front; this launch is it, so pass that on.
-            AllowSetForegroundWindow(AnyProcess);
-            handle.Set();
-        }
-        return SingleInstanceClaim.AlreadyRunning;
     }
 
     private void Listen()

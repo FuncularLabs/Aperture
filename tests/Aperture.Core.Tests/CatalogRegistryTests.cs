@@ -760,7 +760,7 @@ public class CatalogRegistryTests
         var reg = new CatalogRegistry(path);
         reg.Add("One", dir.Combine("one"));
 
-        var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); // blocks the rename
+        using var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); // blocks the rename
         var release = new Thread(() => { Thread.Sleep(50); reader.Dispose(); });           // no thread-pool delays
         release.Start();
         var two = reg.Add("Two", dir.Combine("two"));
@@ -778,7 +778,7 @@ public class CatalogRegistryTests
         a.Add("One", dir.Combine("one"));
         new CatalogRegistry(path).Add("Two", dir.Combine("two")); // another window's addition; A hasn't seen it
 
-        var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); // a backup tool, say
+        using var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); // a backup tool, say
         var release = Task.Delay(260).ContinueWith(_ => locker.Dispose());
         Record.Exception(() => a.Add("Three", dir.Combine("three"))); // refused, or merged if the lock lifted in time
         await release;
@@ -795,7 +795,7 @@ public class CatalogRegistryTests
         a.Add("One", dir.Combine("one"));
         new CatalogRegistry(path).Add("Two", dir.Combine("two")); // another window's addition; A hasn't seen it
 
-        var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); // the read gives up…
+        using var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); // the read gives up…
         a.BetweenReadAndChange = locker.Dispose;                                               // …then the lock lifts
         Assert.Throws<IOException>(() => a.Add("Three", dir.Combine("three")));
         a.BetweenReadAndChange = null;
@@ -812,7 +812,7 @@ public class CatalogRegistryTests
         a.Add("One", dir.Combine("one"));
         new CatalogRegistry(path).Add("Two", dir.Combine("two"));
 
-        var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         a.BetweenReadAndChange = locker.Dispose; // the read gives up, then the lock lifts before the save
         a.EnsureDefault(dir.Combine("default"));
         a.BetweenReadAndChange = null;
@@ -829,7 +829,7 @@ public class CatalogRegistryTests
         var one = a.Add("One", dir.Combine("one"));
         new CatalogRegistry(path).Add("Two", dir.Combine("two"));
 
-        var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         a.BetweenReadAndChange = locker.Dispose;
         Assert.False(a.Remove(one.Id));
         a.BetweenReadAndChange = null;
@@ -846,7 +846,7 @@ public class CatalogRegistryTests
         var one = a.Add("One", dir.Combine("one"));
         new CatalogRegistry(path).Add("Two", dir.Combine("two"));
 
-        var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         a.BetweenReadAndChange = locker.Dispose;
         Assert.False(a.Rename(one.Id, "Uno"));
         a.BetweenReadAndChange = null;
@@ -863,7 +863,7 @@ public class CatalogRegistryTests
         var one = a.Add("One", dir.Combine("one"));
         new CatalogRegistry(path).Add("Two", dir.Combine("two"));
 
-        var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         a.BetweenReadAndChange = locker.Dispose;
         a.SetActive(one.Id); // the switch stands in this window; it just isn't written
         a.BetweenReadAndChange = null;
@@ -880,7 +880,7 @@ public class CatalogRegistryTests
         var one = a.Add("One", dir.Combine("one"));
         new CatalogRegistry(path).Add("Two", dir.Combine("two"));
 
-        var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         a.BetweenReadAndChange = locker.Dispose;
         a.Activate(one, rememberForNextLaunch: false);
         a.BetweenReadAndChange = null;
@@ -897,7 +897,7 @@ public class CatalogRegistryTests
         a.Add("One", dir.Combine("one"));
         new CatalogRegistry(path).Add("Two", dir.Combine("two"));
 
-        var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var locker = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var release = new Thread(() => { Thread.Sleep(50); locker.Dispose(); }); // no thread-pool delays
         release.Start();
         a.Add("Three", dir.Combine("three")); // the read retries past the brief lock instead of refusing
@@ -952,7 +952,7 @@ public class CatalogRegistryTests
         using var dir = new TempDir();
         var path = RegistryPath(dir);
         File.WriteAllText(path, "{ broken");
-        var holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); // readable, but can't be moved
+        using var holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); // readable, but can't be moved
 
         var reg = new CatalogRegistry(path);
         Assert.True(reg.ReadFailed);
@@ -983,7 +983,7 @@ public class CatalogRegistryTests
     {
         using var dir = new TempDir();
         var reg = new CatalogRegistry(RegistryPath(dir)) { LockTimeout = TimeSpan.FromSeconds(3) };
-        var elevatedWindowsChange = ARegistryLockOnlySystemMayOpen(reg);
+        using var elevatedWindowsChange = ARegistryLockOnlySystemMayOpen(reg);
         var finishes = new Thread(() => { Thread.Sleep(300); elevatedWindowsChange.Dispose(); }); // its change ends
         finishes.Start();
         var heldDuringTheChange = false;

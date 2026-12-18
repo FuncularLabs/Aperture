@@ -227,7 +227,7 @@ public class ContextMenuTests
         Sta.Run(() =>
         {
             var window = new MainWindow();
-            foreach (var name in new[] { "QuickLookImageArea", "PreviewImageHost" })
+            foreach (var name in (ReadOnlySpan<string>)["QuickLookImageArea", "PreviewImageHost"])
             {
                 var host = (FrameworkElement)window.FindName(name);
                 var menu = Assert.IsType<ContextMenu>(host.ContextMenu);

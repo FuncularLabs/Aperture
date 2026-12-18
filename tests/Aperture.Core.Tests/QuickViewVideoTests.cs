@@ -59,7 +59,7 @@ public class QuickViewVideoTests
             for (var i = 0; i < items.Length; i++)
             {
                 var path = Path.Combine(folder.Path, items[i]);
-                if (items[i].EndsWith(".jpg"))
+                if (items[i].EndsWith(".jpg", StringComparison.Ordinal))
                     TestImages.Write(path, 64, 48);
                 else
                     File.WriteAllText(path, "not really a video"); // only its name says it's one
@@ -239,7 +239,7 @@ public class QuickViewVideoTests
     public void AStillArrivingAfterTheFrameShows_TakesItsPlace_UntilPlayed()
     {
         // Round 2 (dispositions lens), L-2a: the frame shown for want of a still gives way once the still comes.
-        var release = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
         WithQuickView(["v0.mp4"], v =>
         {
             v.Player.RaiseOpened(1280, 720);
@@ -273,7 +273,7 @@ public class QuickViewVideoTests
 
             Assert.True(v.Window.QuickLookKey(Key.Right, ModifierKeys.None));
 
-            Assert.EndsWith("p1.jpg", v.Vm.QuickLookPath);
+            Assert.EndsWith("p1.jpg", v.Vm.QuickLookPath, StringComparison.Ordinal);
             Assert.False(v.Seek.IsVisible);                 // a photo has no bar
         });
     }
@@ -290,7 +290,7 @@ public class QuickViewVideoTests
 
             Assert.True(v.Player.IsClosed);
             Assert.Equal(Visibility.Visible, v.Still.Visibility);
-            Assert.Contains(VisibleTexts(v.Chrome), t => t.Contains("can't be played here") && t.Contains("Enter"));
+            Assert.Contains(VisibleTexts(v.Chrome), t => t.Contains("can't be played here", StringComparison.Ordinal) && t.Contains("Enter", StringComparison.Ordinal));
         }, still: Still16By9);
     }
 
@@ -591,7 +591,7 @@ public class QuickViewVideoTests
     [Fact]
     public void TheStillArriving_DoesNotStopTheVideo()
     {
-        var release = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
         WithQuickView(["v0.mp4"], v =>
         {
             var player = v.Player;
@@ -658,7 +658,7 @@ public class QuickViewVideoTests
 
             Assert.True(v.Window.Playback.HasFailed);
             Assert.Equal(Visibility.Visible, v.Still.Visibility);
-            Assert.Contains(VisibleTexts(v.Chrome), t => t.Contains("can't be played here"));
+            Assert.Contains(VisibleTexts(v.Chrome), t => t.Contains("can't be played here", StringComparison.Ordinal));
             Assert.True(v.Window.QuickLookKey(Key.Space, ModifierKeys.None)); // and Space closes, as for a photo
             Assert.False(v.Vm.QuickLookOpen);
         }, still: Still16By9, factory: () => throw new NotSupportedException("no media player"));
@@ -669,14 +669,14 @@ public class QuickViewVideoTests
     {
         WithQuickView(["v0.mp4", "p1.jpg"], v =>
         {
-            Assert.Contains(VisibleTexts(v.Chrome), t => t.Contains("Space or click to play or pause") && t.Contains("Esc to close"));
-            Assert.DoesNotContain(VisibleTexts(v.Window), t => t.Contains("Ctrl+0 to fit")); // no zoom on a video
+            Assert.Contains(VisibleTexts(v.Chrome), t => t.Contains("Space or click to play or pause", StringComparison.Ordinal) && t.Contains("Esc to close", StringComparison.Ordinal));
+            Assert.DoesNotContain(VisibleTexts(v.Window), t => t.Contains("Ctrl+0 to fit", StringComparison.Ordinal)); // no zoom on a video
 
             v.Window.QuickLookKey(Key.Right, ModifierKeys.None);
             Settle();
 
-            Assert.Contains(VisibleTexts(v.Window), t => t.Contains("Ctrl+0 to fit")); // a photo's keys again
-            Assert.DoesNotContain(VisibleTexts(v.Window), t => t.Contains("Space or click to play or pause"));
+            Assert.Contains(VisibleTexts(v.Window), t => t.Contains("Ctrl+0 to fit", StringComparison.Ordinal)); // a photo's keys again
+            Assert.DoesNotContain(VisibleTexts(v.Window), t => t.Contains("Space or click to play or pause", StringComparison.Ordinal));
         });
     }
 

@@ -26,7 +26,7 @@ public class SingleInstanceTests
         {
             Assert.NotNull(first);
             Assert.Equal(SingleInstanceClaim.AlreadyRunning, SingleInstance.TryClaim(name, () => { }, out var second));
-            Assert.Null(second);
+            using (second) Assert.Null(second);
         }
     }
 
@@ -85,7 +85,7 @@ public class SingleInstanceTests
         Assert.ThrowsAny<UnauthorizedAccessException>(() => EventWaitHandle.OpenExisting(name).Dispose()); // the premise
 
         Assert.Equal(SingleInstanceClaim.RunningButUnreachable, SingleInstance.TryClaim(name, () => { }, out var instance));
-        Assert.Null(instance);
+        using (instance) Assert.Null(instance);
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public class SingleInstanceTests
         using var squatter = new Mutex(false, name); // not an event: whatever it is, it isn't an Aperture
 
         Assert.Equal(SingleInstanceClaim.Claimed, SingleInstance.TryClaim(name, () => { }, out var instance));
-        Assert.Null(instance); // nothing to listen on — but Aperture still starts
+        using (instance) Assert.Null(instance); // nothing to listen on — but Aperture still starts
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public class SingleInstanceTests
         Assert.Equal(SingleInstance.NameFor(pinned), SingleInstance.NameFor(pinned + @"\"));
         Assert.Equal(SingleInstance.NameFor("relative"), SingleInstance.NameFor(Path.GetFullPath("relative")));
         Assert.NotEqual(SingleInstance.NameFor(list), SingleInstance.NameFor(pinned));
-        Assert.StartsWith(@"Local\Aperture.Window.", SingleInstance.NameFor(list)); // this Windows session only
+        Assert.StartsWith(@"Local\Aperture.Window.", SingleInstance.NameFor(list), StringComparison.Ordinal); // this Windows session only
     }
 
     [Fact]
@@ -188,6 +188,7 @@ public class SingleInstanceTests
         using var previous = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 > nul")
             { CreateNoWindow = true, UseShellExecute = false })!; // the copy that's closing: about two seconds
         SingleInstance.TryClaim(name, () => { }, out var held); // it has the window …
+        using var _held = held;
         using var startsClosing = new Timer(_ => held!.Dispose(), null, 500, Timeout.Infinite); // … and gives it up as it starts closing
 
         var claim = SingleInstance.ClaimAtLaunch(Relaunch.ArgsAfter(previous.Id), name, () => { }, out var instance);
@@ -220,6 +221,7 @@ public class SingleInstanceTests
         SingleInstance? first = null;
         using var done = new SemaphoreSlim(0);
         SingleInstance.TryClaim(name, () => { first!.Dispose(); done.Release(); }, out first);
+        using var _first = first;
 
         SingleInstance.TryClaim(name, () => { }, out _);
 

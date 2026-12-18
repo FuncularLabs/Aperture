@@ -30,7 +30,7 @@ public class DeleteFilesTests
         public ShellDeleteRun Delete(IReadOnlyList<string> paths, bool recycle, IntPtr owner, CancellationToken ct)
         {
             Calls.Add((paths, recycle));
-            Hold?.Wait(TimeSpan.FromSeconds(30));
+            Hold?.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
             return new ShellDeleteRun([.. paths.Select(p =>
             {
                 if (Busy.Contains(p))
@@ -1125,7 +1125,7 @@ public class DeleteFilesTests
                 Assert.True(Sta.PumpUntil(() => summaries.Count > 0, Wait));
 
                 Assert.True(File.Exists(a));
-                Assert.Contains("couldn't be deleted", summaries[0]);
+                Assert.Contains("couldn't be deleted", summaries[0], StringComparison.Ordinal);
             }
             finally
             {

@@ -79,7 +79,7 @@ public class IndexingMessageTests : IDisposable
         var (headline, note) = IndexingMessage.For(
             [("Photos", P(IndexPhase.Indexing, 3, 9, onlineOnly: 2)), ("Cloud", P(IndexPhase.Indexing, 1, 5, onlineOnly: 3)), ("New", null)]);
         Assert.Equal("Indexing 3 folders…", headline);
-        Assert.EndsWith("5 of the files are online-only, so each one is downloaded as it's indexed.", note); // in all
+        Assert.EndsWith("5 of the files are online-only, so each one is downloaded as it's indexed.", note, StringComparison.Ordinal); // in all
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public class IndexingMessageTests : IDisposable
         var (_, note) = IndexingMessage.For(
             [("Photos", P(IndexPhase.Indexing, 3, 9, onlineOnly: 2, last: true)), ("Local", P(IndexPhase.Indexing, 1, 5)),
              ("Cloud", P(IndexPhase.Indexing, 1, 5, onlineOnly: 3, last: true))]);
-        Assert.EndsWith("5 of the files are online-only; they're downloaded after the others.", note); // a run with none doesn't count
+        Assert.EndsWith("5 of the files are online-only; they're downloaded after the others.", note, StringComparison.Ordinal); // a run with none doesn't count
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public class IndexingMessageTests : IDisposable
     {
         var (_, note) = IndexingMessage.For(
             [("Photos", P(IndexPhase.Indexing, 3, 9, onlineOnly: 2, last: true)), ("Cloud", P(IndexPhase.Indexing, 1, 5, onlineOnly: 3))]);
-        Assert.EndsWith("5 of the files are online-only, so each one is downloaded as it's indexed.", note);
+        Assert.EndsWith("5 of the files are online-only, so each one is downloaded as it's indexed.", note, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -317,7 +317,7 @@ public sealed class Indexer(ApertureDatabase database, ThumbnailGenerator thumbn
         // R2-4), unless this run indexed that file under another case (a rename of only the case: the old name's row,
         // round 3, M-2). A row whose file is missing goes only if its absence can be told (round 4, F1, F2).
         bool InScope(string relPath) =>
-            (root.Recursive || !relPath.Contains(Path.DirectorySeparatorChar))
+            (root.Recursive || !relPath.Contains(Path.DirectorySeparatorChar, StringComparison.Ordinal))
             && SupportedFormats.IsSupported(Path.GetExtension(relPath).ToLowerInvariant(), scan.IncludeVideos);
         var removed = new List<(long Id, string RelPath)>();
         var absence = new Absence();

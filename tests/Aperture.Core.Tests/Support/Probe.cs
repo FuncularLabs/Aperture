@@ -12,7 +12,7 @@ public static class Probe
     /// <summary>Runs the probe with <paramref name="arguments"/>: the lines it prints. A probe that fails or hangs fails the test.</summary>
     public static string[] Run(params string[] arguments)
     {
-        var exe = AppContext.BaseDirectory.Replace(@"\Aperture.Core.Tests\bin\", @"\Aperture.MoveProbe\bin\")
+        var exe = AppContext.BaseDirectory.Replace(@"\Aperture.Core.Tests\bin\", @"\Aperture.MoveProbe\bin\", StringComparison.Ordinal)
             + "Aperture.MoveProbe.exe";
         Assert.True(File.Exists(exe), $"the probe isn't built: {exe}");
         var start = new ProcessStartInfo(exe)

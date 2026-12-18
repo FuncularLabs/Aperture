@@ -71,14 +71,14 @@ public class ReleaseTagTests
     public void LatestTag_UsesSemVerNotStringSort()
     {
         // String-max would pick v0.9.0-beta1 over v0.10.0; SemVer must not.
-        var latest = ReleaseTag.LatestTag(new[] { "v0.9.0-beta1", "v0.10.0-beta1", "v0.8.0" });
+        var latest = ReleaseTag.LatestTag(["v0.9.0-beta1", "v0.10.0-beta1", "v0.8.0"]);
         Assert.Equal("v0.10.0-beta1", latest);
     }
 
     [Fact]
     public void LatestTag_StableOutranksItsPrerelease()
     {
-        Assert.Equal("v0.8.0", ReleaseTag.LatestTag(new[] { "v0.8.0-beta1", "v0.8.0", "v0.7.1-beta1" }));
+        Assert.Equal("v0.8.0", ReleaseTag.LatestTag(["v0.8.0-beta1", "v0.8.0", "v0.7.1-beta1"]));
     }
 
     [Fact]
@@ -298,7 +298,7 @@ public class ReleaseFeedTests
         var check = ReleaseFeed.Select(Feed(Release("v0.8.0-beta1", prerelease: true)));
         Assert.Equal("Aperture-v0.8.0-beta1-win-x64.exe", check.PrereleaseRelease?.AssetName);
         Assert.Equal(100, check.PrereleaseRelease?.AssetSize);
-        Assert.StartsWith("https://example.com/", check.PrereleaseRelease?.AssetUrl);
+        Assert.StartsWith("https://example.com/", check.PrereleaseRelease?.AssetUrl, StringComparison.Ordinal);
     }
 
     [Fact]

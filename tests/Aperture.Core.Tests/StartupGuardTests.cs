@@ -20,10 +20,10 @@ public class StartupGuardTests
 
         var text = StartupGuard.Describe(ex, LogPath);
 
-        Assert.Contains("TypeInitializationException", text);
-        Assert.Contains("Microsoft.Data.Sqlite.SqliteConnection", text);
-        Assert.Contains("DllNotFoundException", text);
-        Assert.Contains("e_sqlite3", text);
+        Assert.Contains("TypeInitializationException", text, StringComparison.Ordinal);
+        Assert.Contains("Microsoft.Data.Sqlite.SqliteConnection", text, StringComparison.Ordinal);
+        Assert.Contains("DllNotFoundException", text, StringComparison.Ordinal);
+        Assert.Contains("e_sqlite3", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -31,7 +31,7 @@ public class StartupGuardTests
     {
         var text = StartupGuard.Describe(new InvalidOperationException("boom"), LogPath);
 
-        Assert.Contains(LogPath, text);
+        Assert.Contains(LogPath, text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -39,8 +39,8 @@ public class StartupGuardTests
     {
         var text = StartupGuard.Describe(new InvalidOperationException("boom"), LogPath);
 
-        Assert.Contains("InvalidOperationException", text);
-        Assert.Contains("boom", text);
+        Assert.Contains("InvalidOperationException", text, StringComparison.Ordinal);
+        Assert.Contains("boom", text, StringComparison.Ordinal);
     }
 
     [Fact]

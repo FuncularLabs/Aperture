@@ -23,7 +23,7 @@ public class BusyLineTests
 
         public ShellDeleteRun Delete(IReadOnlyList<string> paths, bool recycle, IntPtr owner, CancellationToken ct)
         {
-            Hold.Wait(TimeSpan.FromSeconds(30));
+            Hold.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
             foreach (var path in paths)
                 File.Delete(path);
             return new ShellDeleteRun([.. paths.Select(p => new ShellItemResult(p, 0x00270008, false))], false);
@@ -104,7 +104,7 @@ public class BusyLineTests
             Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));
 
             Assert.True(line.IsVisible);
-            Assert.StartsWith("Moving ", line.Text);
+            Assert.StartsWith("Moving ", line.Text, StringComparison.Ordinal);
             hold.Set();
             Assert.True(Sta.PumpUntil(() => !vm.IsMoving, Wait));
             Sta.PumpUntil(() => false, TimeSpan.FromMilliseconds(200));

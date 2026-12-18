@@ -12,7 +12,7 @@ public sealed class SettingsService
 
     private readonly string _path;
     private readonly Lock _gate = new();
-    private ApertureSettings _current;
+    private readonly ApertureSettings _current;
 
     /// <summary>Raised after settings change and are persisted.</summary>
     public event EventHandler? Changed;

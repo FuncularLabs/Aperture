@@ -922,7 +922,7 @@ public class FileMovesTests : IDisposable
         Assert.Equal(cut, FileMoves.CopyNameFor(longOne));
         Assert.NotEqual(cut, FileMoves.CopyNameFor(another));
         Assert.Equal(folder, Path.GetDirectoryName(cut));
-        Assert.EndsWith(FileMoves.CopySuffix, cut);
+        Assert.EndsWith(FileMoves.CopySuffix, cut, StringComparison.Ordinal);
         Assert.True(Path.GetFileName(cut).Length <= 255);
         // 253: a letter, then characters made of two halves each, so a cut at an even length splits one.
         var faces = Path.Combine(folder, "b" + string.Concat(Enumerable.Repeat("😀", 124)) + ".jpg");
@@ -934,7 +934,7 @@ public class FileMovesTests : IDisposable
         var wide = Path.Combine(folder, new string('写', 85) + ".jpg");
         var bytesCut = Path.GetFileName(FileMoves.CopyNameFor(wide));
         Assert.True(System.Text.Encoding.UTF8.GetByteCount(bytesCut) <= 255, $"{System.Text.Encoding.UTF8.GetByteCount(bytesCut)} bytes");
-        Assert.EndsWith(FileMoves.CopySuffix, bytesCut);
+        Assert.EndsWith(FileMoves.CopySuffix, bytesCut, StringComparison.Ordinal);
         Assert.Equal(bytesCut, Path.GetFileName(FileMoves.CopyNameFor(wide)));
         // 227 letters, then one character of two halves: by its bytes the cut first fits between the halves.
         var edge = Path.Combine(folder, new string('a', 227) + "😀" + new string('a', 20) + ".jpg");
@@ -1013,7 +1013,7 @@ public class FileMovesTests : IDisposable
         Assert.True(File.Exists(neighbour));
         Assert.True(File.Exists(To(moved)));
         Assert.Equal(["mine"], _tags.Get(neighbour).Tags);
-        Assert.Equal(itsOwn ? new[] { "its" } : [], _tags.Get(To(moved)).Tags);
+        Assert.Equal(itsOwn ? (string[])["its"] : [], _tags.Get(To(moved)).Tags);
     }
 
     [Fact]

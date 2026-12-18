@@ -538,7 +538,7 @@ public sealed class CatalogService : IAsyncDisposable
             throw new CatalogException("A library name can't end with a full stop.");
         if (forFolder && ReservedNames.Contains(trimmed.Split('.')[0].Trim()))
             throw new CatalogException($"\"{trimmed}\" is a name Windows reserves, so it can't be a folder name. Choose another.");
-        if (_registry.List().Any(c => c.Id != exceptId && string.Equals(c.Name, trimmed, StringComparison.CurrentCultureIgnoreCase)))
+        if (_registry.List().Any(c => c.Id != exceptId && string.Equals(c.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
             throw new CatalogException($"There's already a library named \"{trimmed}\".");
         return trimmed;
     }

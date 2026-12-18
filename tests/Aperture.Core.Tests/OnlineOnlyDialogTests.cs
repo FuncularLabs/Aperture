@@ -100,7 +100,7 @@ public class OnlineOnlyDialogTests
         Show("Photos", 3, d =>
         {
             skipIsDefault = ((Button)d.FindName("SkipButton")).IsDefault;
-            cancels = new[] { "SkipButton", "BackgroundButton", "NowButton" }.Count(n => ((Button)d.FindName(n)).IsCancel);
+            cancels = ((string[])["SkipButton", "BackgroundButton", "NowButton"]).Count(n => ((Button)d.FindName(n)).IsCancel);
             d.Close();
         });
 
@@ -124,8 +124,8 @@ public class OnlineOnlyDialogTests
         });
 
         Assert.Equal(headline, text);
-        Assert.Contains("downloads each one", body);
-        Assert.Contains("Skipped, indexing downloads none of them", body); // what Enter and Esc do (round 4, N-f)
-        Assert.Contains("until you choose otherwise from the folder's right-click menu", body);
+        Assert.Contains("downloads each one", body, StringComparison.Ordinal);
+        Assert.Contains("Skipped, indexing downloads none of them", body, StringComparison.Ordinal); // what Enter and Esc do (round 4, N-f)
+        Assert.Contains("until you choose otherwise from the folder's right-click menu", body, StringComparison.Ordinal);
     }
 }

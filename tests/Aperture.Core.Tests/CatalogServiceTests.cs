@@ -108,8 +108,8 @@ public class CatalogServiceTests
             await using var service = CatalogService.Open(regPath, defaultDir);
             Assert.Equal("Default", service.ActiveCatalog!.Name);
             Assert.Empty(service.Current.GetUnion());
-            Assert.Contains("USB", service.OpenWarning); // said every time, not just once
-            Assert.Contains("Remove from list", service.OpenWarning); // and how to stop it if the drive is gone for good
+            Assert.Contains("USB", service.OpenWarning, StringComparison.Ordinal); // said every time, not just once
+            Assert.Contains("Remove from list", service.OpenWarning, StringComparison.Ordinal); // and how to stop it if the drive is gone for good
             Assert.Contains(service.Registry.List(), c => c.Id == usbId);
         }
         Assert.False(Directory.Exists(usbDir)); // never silently recreated as an empty library
@@ -131,8 +131,8 @@ public class CatalogServiceTests
 
         Assert.Equal("Default", service.ActiveCatalog!.Name);
         var bad = Assert.Single(Directory.GetFiles(outer.Path, "catalogs.json.bad-*"));
-        Assert.Contains(bad, service.OpenWarning);
-        Assert.Contains("Open library", service.OpenWarning);
+        Assert.Contains(bad, service.OpenWarning, StringComparison.Ordinal);
+        Assert.Contains("Open library", service.OpenWarning, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public class CatalogServiceTests
         await using var service = CatalogService.Open(regPath, defaultDir);
 
         Assert.Equal(recentId, service.ActiveCatalog!.Id);
-        Assert.Contains("Travel", service.OpenWarning);
+        Assert.Contains("Travel", service.OpenWarning, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -180,7 +180,7 @@ public class CatalogServiceTests
         await using var service = CatalogService.Open(regPath, defaultDir);
 
         Assert.Equal(Path.GetFullPath(defaultDir), service.ActiveCatalog!.Dir);
-        Assert.Contains("Work", service.OpenWarning);
+        Assert.Contains("Work", service.OpenWarning, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -223,7 +223,7 @@ public class CatalogServiceTests
         await using var service = CatalogService.Open(regPath, defaultDir);
 
         Assert.Equal(Path.GetFullPath(defaultDir), service.ActiveCatalog!.Dir);
-        Assert.Contains("Work", service.OpenWarning);
+        Assert.Contains("Work", service.OpenWarning, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -245,7 +245,7 @@ public class CatalogServiceTests
         await using (launched)
         {
             Assert.Equal("Default", launched.ActiveCatalog!.Name);
-            Assert.Contains("couldn't read its list of libraries", launched.OpenWarning);
+            Assert.Contains("couldn't read its list of libraries", launched.OpenWarning, StringComparison.Ordinal);
         }
         var onDisk = new CatalogRegistry(regPath).List().Select(c => c.Name).ToList();
         Assert.Contains("Work", onDisk);   // the list it couldn't read was never replaced
@@ -264,7 +264,7 @@ public class CatalogServiceTests
             AddLibrary(first, "Travel", outer.Combine("travel"));
         }
 
-        var locker = new FileStream(regPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var locker = new FileStream(regPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         var release = Task.Delay(420).ContinueWith(_ => locker.Dispose());
         var launched = CatalogService.Open(regPath, defaultDir);
         await release;
@@ -526,7 +526,7 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.SwitchToAsync(work.Id));
 
-        Assert.Contains(work.Dir, ex.Message);
+        Assert.Contains(work.Dir, ex.Message, StringComparison.Ordinal);
         Assert.False(Directory.Exists(work.Dir));
         Assert.Equal("Default", service.ActiveCatalog!.Name);
     }
@@ -552,7 +552,7 @@ public class CatalogServiceTests
         var ex = await Record.ExceptionAsync(() => service.SwitchToAsync(work.Id));
 
         var io = Assert.IsType<IOException>(ex); // found under the lock, not by the check before it
-        Assert.Contains("any more", io.Message);
+        Assert.Contains("any more", io.Message, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(work.Dir, ApertureDatabase.MetadataFileName))); // not recreated empty
         Assert.Equal("Default", service.ActiveCatalog!.Name);
     }
@@ -569,7 +569,7 @@ public class CatalogServiceTests
         var ex = await Record.ExceptionAsync(() => service.OpenLibraryAsync(found));
 
         var io = Assert.IsType<IOException>(ex);
-        Assert.Contains("any more", io.Message);
+        Assert.Contains("any more", io.Message, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(found, ApertureDatabase.MetadataFileName)));
         Assert.DoesNotContain(service.Registry.List(), c => CatalogRegistry.SameDir(c.Dir, found));
         Assert.Equal("Default", service.ActiveCatalog!.Name);
@@ -958,7 +958,7 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.RemoveAsync(service.ActiveCatalog!.Id));
 
-        Assert.Contains("Switch to another library first", ex.Message);
+        Assert.Contains("Switch to another library first", ex.Message, StringComparison.Ordinal);
         Assert.Equal(2, service.Registry.List().Count);
     }
 
@@ -1015,7 +1015,7 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.DeleteFilesAsync(service.ActiveCatalog!.Id));
 
-        Assert.Contains("Switch to another library first", ex.Message);
+        Assert.Contains("Switch to another library first", ex.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(defaultDir, ApertureDatabase.MetadataFileName)));
     }
 
@@ -1163,7 +1163,7 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.RemoveAsync(work.Id));
 
-        Assert.Contains("another copy of Aperture", ex.Message);
+        Assert.Contains("another copy of Aperture", ex.Message, StringComparison.Ordinal);
         Assert.Equal(2, service.Registry.List().Count);
     }
 
@@ -1195,7 +1195,7 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.DeleteFilesAsync(real.Id));
 
-        Assert.Contains("is open", ex.Message);
+        Assert.Contains("is open", ex.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(real.Dir, ApertureDatabase.MetadataFileName)));
         Assert.Empty(service.Current.GetUnion());
     }
@@ -1213,7 +1213,7 @@ public class CatalogServiceTests
             Assert.Equal(LibraryOpenState.Unknown, LibraryService.OpenState(copied.Dir));
 
             var refused = await Assert.ThrowsAsync<CatalogException>(() => service.DeleteFilesAsync(copied.Id));
-            Assert.Contains("can't tell", refused.Message);
+            Assert.Contains("can't tell", refused.Message, StringComparison.Ordinal);
             Assert.True(File.Exists(Path.Combine(copied.Dir, ApertureDatabase.MetadataFileName)));
 
             await service.RemoveAsync(copied.Id); // forgetting a list entry is safe even if it might be open
@@ -1393,9 +1393,9 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.DeleteFilesAsync(usb.Id));
 
-        Assert.Contains("nothing was deleted", ex.Message);
-        Assert.Contains("can't reach", ex.Message);
-        Assert.DoesNotContain("isn't allowed", ex.Message); // that's the unlistable folder's message
+        Assert.Contains("nothing was deleted", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("can't reach", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("isn't allowed", ex.Message, StringComparison.Ordinal); // that's the unlistable folder's message
         Assert.Contains(service.Registry.List(), c => c.Id == usb.Id);
         Directory.Move(parked, usb.Dir);
         Assert.True(File.Exists(Path.Combine(usb.Dir, ApertureDatabase.MetadataFileName))); // tags and notes still there
@@ -1418,8 +1418,8 @@ public class CatalogServiceTests
             Acl.RestoreListing(locked.Dir);
         }
 
-        Assert.Contains("isn't allowed to see", ex.Message);
-        Assert.DoesNotContain("can't reach", ex.Message);
+        Assert.Contains("isn't allowed to see", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("can't reach", ex.Message, StringComparison.Ordinal);
         Assert.Contains(service.Registry.List(), c => c.Id == locked.Id);
         Assert.True(File.Exists(Path.Combine(locked.Dir, ApertureDatabase.MetadataFileName)));
     }
@@ -1470,7 +1470,7 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.DeleteFilesAsync(work.Id));
 
-        Assert.Contains("already removed", ex.Message); // not "can't reach": there's nothing left to reach
+        Assert.Contains("already removed", ex.Message, StringComparison.Ordinal); // not "can't reach": there's nothing left to reach
         Assert.DoesNotContain(service.Registry.List(), c => c.Id == work.Id);
     }
 
@@ -1498,7 +1498,7 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.RemoveAsync(work.Id));
 
-        Assert.Contains("already removed", ex.Message);
+        Assert.Contains("already removed", ex.Message, StringComparison.Ordinal);
         Assert.Single(service.Registry.List()); // and this window's list caught up
     }
 
@@ -1513,7 +1513,7 @@ public class CatalogServiceTests
 
         var ex = await Assert.ThrowsAsync<CatalogException>(() => service.DeleteFilesAsync(work.Id));
 
-        Assert.Contains("already removed", ex.Message);
+        Assert.Contains("already removed", ex.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(work.Dir, ApertureDatabase.MetadataFileName)));
     }
 
@@ -1528,7 +1528,7 @@ public class CatalogServiceTests
 
         var ex = Assert.Throws<CatalogException>(() => service.Rename(work.Id, "Office"));
 
-        Assert.Contains("already removed", ex.Message);
+        Assert.Contains("already removed", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]

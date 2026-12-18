@@ -319,7 +319,7 @@ public class FolderNavTests
                 Assert.True(Sta.PumpUntil(() => vm.LoadedItemCount is not null && !vm.IsLoadingView && vm.FolderTree.Count == 1
                     && vm.ItemsView?.Cast<object>().OfType<TileVm>().Any() == true, Wait));
                 var tile = vm.ItemsView!.Cast<object>().OfType<TileVm>().Single();
-                Assert.StartsWith(@"\\?\", tile.FullPath);
+                Assert.StartsWith(@"\\?\", tile.FullPath, StringComparison.Ordinal);
 
                 vm.OpenContainingFolderCommand.Execute(tile);
                 vm.OpenFolderLocationCommand.Execute(vm.FolderTree.Single());

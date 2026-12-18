@@ -43,7 +43,7 @@ public class FileScannerTests
         var files = FileScanner.Scan(lib.Path);
 
         var file = Assert.Single(files);
-        Assert.EndsWith("keep.jpg", file.FullPath);
+        Assert.EndsWith("keep.jpg", file.FullPath, StringComparison.Ordinal);
     }
 
     [Fact]

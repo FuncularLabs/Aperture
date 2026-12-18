@@ -169,18 +169,18 @@ public class QuickViewZoomTests
             Assert.Equal(1, v.Zoom.Zoom);
 
             Assert.True(w.QuickLookKey(Key.Right, ModifierKeys.Control)); // quick view's own keys, Ctrl or not
-            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("2 / 2"), Wait));
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("2 / 2", StringComparison.Ordinal), Wait));
             Assert.True(w.QuickLookKey(Key.Left, ModifierKeys.Control));
-            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("1 / 2"), Wait));
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("1 / 2", StringComparison.Ordinal), Wait));
             Assert.True(w.QuickLookKey(Key.Right, ModifierKeys.None));
-            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("2 / 2"), Wait));
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("2 / 2", StringComparison.Ordinal), Wait));
             Assert.True(w.QuickLookKey(Key.Left, ModifierKeys.None));
-            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("1 / 2"), Wait));
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("1 / 2", StringComparison.Ordinal), Wait));
 
             // Through the window's key handler, as the keyboard sends it.
             var source = PresentationSource.FromVisual(w)!;
             w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Right) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
-            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("2 / 2"), Wait), "the window's keys didn't reach quick view");
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("2 / 2", StringComparison.Ordinal), Wait), "the window's keys didn't reach quick view");
 
             var opened = 0;
             w.OpenViewed = _ => opened++; // (rather than launching the item's default app)
@@ -457,7 +457,7 @@ public class QuickViewZoomTests
             v.Window.QuickLookKey(Key.OemPlus, ModifierKeys.Control);
 
             v.Window.QuickLookKey(Key.Right, ModifierKeys.None);
-            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("2 / 2") && v.Vm.QuickLookImage is not null, Wait));
+            Assert.True(Sta.PumpUntil(() => v.Vm.QuickLookCaption.Contains("2 / 2", StringComparison.Ordinal) && v.Vm.QuickLookImage is not null, Wait));
             Settle();
 
             Assert.Equal(1, v.Zoom.Zoom);

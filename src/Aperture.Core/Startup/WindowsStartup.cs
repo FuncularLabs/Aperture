@@ -70,7 +70,7 @@ public static class WindowsStartup
             if (end <= 1) return null;
             return s[1..end];
         }
-        var space = s.IndexOf(' ');
+        var space = s.IndexOf(' ', StringComparison.Ordinal);
         return space < 0 ? s : s[..space];
     }
 

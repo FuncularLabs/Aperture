@@ -275,7 +275,7 @@ public class RealPlayerSequenceTests
                         playback.Seek(Math.Round(random.NextDouble() * length, 2));
                         break;
                 }
-                Pump(new[] { 0, 0, 60, 300 }[random.Next(4)]);
+                Pump(((ReadOnlySpan<int>)[0, 0, 60, 300])[random.Next(4)]);
             }
 
             AssertTheShownStateIsTrue(playback, player, $"seed {seed}: {string.Join(", ", steps)}");

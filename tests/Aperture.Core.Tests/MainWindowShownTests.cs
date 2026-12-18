@@ -54,7 +54,7 @@ public class MainWindowShownTests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             using var outer = new TempDir();
             using var photos = new TempDir();
-            foreach (var file in new[] { "a.jpg", "b.jpg", "c.jpg" })
+            foreach (var file in (ReadOnlySpan<string>)["a.jpg", "b.jpg", "c.jpg"])
                 TestImages.Write(Path.Combine(photos.Path, file), 64, 48);
             var service = CatalogService.Open(outer.Combine("catalogs.json"), outer.Combine("default"));
             var library = service.Current;
@@ -62,7 +62,7 @@ public class MainWindowShownTests
             service.RecordItemCount(7); // when it was last left — while it's open, the list shows its live count instead
             var workDir = outer.Combine("Work");
             using var workPhotos = new TempDir();
-            foreach (var file in new[] { "w1.jpg", "w2.jpg" })
+            foreach (var file in (ReadOnlySpan<string>)["w1.jpg", "w2.jpg"])
                 TestImages.Write(Path.Combine(workPhotos.Path, file), 64, 48);
             using (var work = new LibraryService(workDir))
             {
